@@ -60,6 +60,12 @@ export function TrainingScreen() {
             {routines.length} séance{routines.length > 1 ? 's' : ''} au programme
           </div>
         </div>
+        {/* Les séances passées d'un geste, sans descendre sous le programme. */}
+        {sessions.length > 0 && (
+          <button className="icon-btn filled" onClick={() => ui.push(<SessionHistorySheet />)} aria-label="Séances passées">
+            <Icon name="clock" />
+          </button>
+        )}
       </div>
 
       <div className="stack">

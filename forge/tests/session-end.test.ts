@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lastSetAt, nextSetAfter, suggestedEnd } from '../src/lib/sessionOps.ts'
+import { lastSetAt, nextSetAfter, planDoneAfter, suggestedEnd } from '../src/lib/sessionOps.ts'
 import type { Session, SetEntry } from '../src/lib/types.ts'
 
 const t0 = new Date('2026-11-23T12:00:00').getTime()
@@ -56,4 +56,20 @@ test('dernière série validée : plus rien après, donc pas de chrono de repos'
   const ssDone: Session = { ...ss, exercises: [ss.exercises[0], { ...ss.exercises[1], sets: [done('d1'), done('d2')] }] }
   assert.equal(nextSetAfter(ssDone, 'd'), null)
   assert.equal(nextSetAfter(ssDone, 'c'), null)
+})
+
+test('séance libre : le repos reste après chaque exercice ; programme fini : plus de chrono', () => {
+  const done = (id: string): SetEntry => ({ ...set(min(10)), id })
+  const free: Session = {
+    ...session,
+    routineId: null,
+    exercises: [{ uid: 'a', exerciseId: 'x', sets: [done('a1'), done('a2')], restSec: 120, superset: null }],
+  }
+  // Rien en attente : la séance libre se construit exercice après exercice, le repos part quand même.
+  assert.equal(nextSetAfter(free, 'a'), null)
+  assert.equal(planDoneAfter(free, 'a'), false)
+  const plan: Session = { ...free, routineId: 'push' }
+  assert.equal(planDoneAfter(plan, 'a'), true, 'dernière série prévue du programme : pas de repos')
+  const pending: Session = { ...plan, exercises: [{ ...plan.exercises[0], sets: [done('a1'), { ...done('a2'), done: false }] }] }
+  assert.equal(planDoneAfter(pending, 'a'), false)
 })

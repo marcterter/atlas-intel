@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Sheet, Stepper, NumInput, confirmDialog } from '../../components/ui.tsx'
+import { Sheet, Stepper, NumInput } from '../../components/ui.tsx'
 import { Icon } from '../../components/Icon.tsx'
 import { CustomFoodForm } from './CustomFood.tsx'
 import { RecipeEditor } from './Recipes.tsx'
@@ -97,11 +97,11 @@ export function FoodDetail({
           {entry && (
             <button
               className="btn danger"
-              onClick={async () => {
-                if (await confirmDialog({ title: 'Retirer cet aliment ?', confirm: 'Retirer', danger: true })) {
-                  deleteEntry(entry.id)
-                  ui.pop()
-                }
+              onClick={() => {
+                // Comme « Modifier » d'un ajout rapide et le glisser : retiré tout de suite, avec « Annuler ».
+                deleteEntry(entry.id)
+                ui.undo(`Aliment retiré · ${entry.name}`, () => useStore.getState().restoreEntries([entry]))
+                ui.pop()
               }}
               aria-label="Supprimer"
             >

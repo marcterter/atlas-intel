@@ -12,7 +12,7 @@ import { RecipeEditor } from './Recipes.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets, getFood, isTrainingDay } from '../../store/selectors.ts'
 import { ui, useUI } from '../../store/ui.ts'
-import { MEALS, MEAL_LABEL, dayTotals, editMacro, kcalFromMacros, macrosLookIncomplete, mealForNow, sumNutrients, unexplainedKcal } from '../../lib/nutrition.ts'
+import { MEALS, MEAL_LABEL, dayTotals, editMacro, entryNeedsCheck, kcalFromMacros, mealForNow, sumNutrients, unexplainedDayKcal } from '../../lib/nutrition.ts'
 import { addDays, cap, relativeDay, formatLong, todayISO } from '../../lib/date.ts'
 import { fmt } from '../../lib/format.ts'
 import { uid } from '../../lib/id.ts'
@@ -50,8 +50,9 @@ export function DietScreen() {
   const dayEntries = useMemo(() => entries.filter((e) => e.date === date).sort((a, b) => a.createdAt - b.createdAt), [entries, date])
   const totals = useMemo(() => dayTotals(entries, date), [entries, date])
   // Kcal que ni les macros ni les fibres (~2 kcal/g sur les étiquettes) n'expliquent : des valeurs incomplètes.
-  const gap = unexplainedKcal(totals)
-  const flagged = dayEntries.filter((e) => macrosLookIncomplete(e.n)).length
+  // L'alcool (bière, vin…) compte 7 kcal/g hors P/G/L : rien à vérifier pour lui.
+  const gap = unexplainedDayKcal(dayEntries)
+  const flagged = dayEntries.filter(entryNeedsCheck).length
   const yesterday = useMemo(() => entries.filter((e) => e.date === addDays(date, -1)), [entries, date])
   const yesterdayCount = yesterday.length
 
@@ -107,9 +108,12 @@ export function DietScreen() {
       <div className="stack">
         <div className="card">
           <MacroSummary n={totals} t={t} fiberGoal={targets.fiber} macros={false} onKcal={() => openMacroDetail(date, 'kcal')}>
+            {/* Petit interrupteur, comme sur Aujourd'hui : le libellé tient sur une ligne à côté. */}
             <div className="row-between" style={{ gap: 8 }}>
-              <span className="tiny faint">{dayLabelShort}</span>
-              <DayTypeSwitch date={date} />
+              <span className="tiny faint" style={{ whiteSpace: 'nowrap' }}>
+                {dayLabelShort}
+              </span>
+              <DayTypeSwitch date={date} size="small" />
             </div>
           </MacroSummary>
           <div className="hr" />
@@ -199,7 +203,7 @@ export function DietScreen() {
                     <div className="faint small ellipsis">
                       {/* Estimation de l'agent : les grammes d'abord (« 330 g · estimé par l’agent »), pour voir ce qu'il a compté. */}
                       {(!e.foodId && e.grams > 0 ? [e.brand, `${fmt(e.grams)} g`, e.portionLabel] : [e.brand, e.portionLabel ?? (e.grams ? `${fmt(e.grams)} g` : 'ajout rapide')]).filter(Boolean).join(' · ')}
-                      {macrosLookIncomplete(e.n) && <span style={{ color: 'var(--warn)' }}> · ⚠ macros à vérifier</span>}
+                      {entryNeedsCheck(e) && <span style={{ color: 'var(--warn)' }}> · ⚠ macros à vérifier</span>}
                     </div>
                   </div>
                   <div className="kcal">{fmt(e.n.kcal)}</div>

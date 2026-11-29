@@ -40,6 +40,14 @@ export function mondayRows(input: {
 }
 
 /**
+ * Les conseils de l'agent de la semaine du bilan s'affichent avec lui (et « + conseils » sur sa ligne), lus
+ * ou non, deux semaines au plus : rouvrir le bilan les montre encore.
+ */
+export function conseilsInBilan(c: { semaine: ISODate } | null, reviewFrom: ISODate, today: ISODate): boolean {
+  return !!c && c.semaine === reviewFrom && today <= addDays(c.semaine, 14)
+}
+
+/**
  * Le « Cap » des conseils de l'agent (les lignes sous `## Cap`, jusqu'au titre suivant) ; sans cette
  * section, les 3 premières lignes non vides.
  */

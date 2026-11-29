@@ -9,10 +9,20 @@ const DATA_KEY = 'forge:data:v1'
  */
 const LIVE_KEY = 'forge:live:v1'
 const LIVE_FIELDS = ['active', 'restTimer'] as const
+/**
+ * Heure de la dernière écriture complète, dans IndexedDB et dans localStorage (repli) : au lancement, la copie
+ * la plus récente gagne (IndexedDB perdu un moment en arrière-plan sur iPhone, puis revenu).
+ */
+const SAVED_KEY = 'forge:saved:v1'
 
 let idb: UseStore | null = null
 export type StorageMode = 'idb' | 'local' | 'memory'
 let mode: StorageMode = 'memory'
+/** Le gros bloc est bien dans IndexedDB (lu de là, ou écrit en entier depuis) : l'écriture légère suffit alors. */
+let blobInIdb = false
+let lastStamp = 0
+/** Toujours croissante, même pour deux écritures dans la même milliseconde. */
+const stamp = () => (lastStamp = Math.max(Date.now(), lastStamp + 1))
 
 function getIdb(): UseStore | null {
   if (idb) return idb
@@ -33,11 +43,18 @@ export async function loadData(): Promise<unknown | null> {
   const store = getIdb()
   if (store) {
     try {
-      const [v, live] = await withTimeout(getMany([DATA_KEY, LIVE_KEY], store), 4000)
+      const [v, live, savedAt] = await withTimeout(getMany([DATA_KEY, LIVE_KEY, SAVED_KEY], store), 4000)
       mode = 'idb'
-      if (v != null) return mergeLive(v, live)
-      // Migration éventuelle depuis localStorage
+      const localSaved = readLocalSaved()
+      lastStamp = Math.max(lastStamp, Number(savedAt) || 0, localSaved ?? 0)
+      if (v != null && !preferLocal(localSaved, savedAt)) {
+        blobInIdb = true
+        return mergeLive(v, live)
+      }
+      // Migration depuis localStorage, ou copie plus récente écrite là pendant une panne d'IndexedDB.
       const ls = readLocal()
+      if (ls == null) return v != null ? mergeLive(v, live) : null
+      if (v != null) await writeBack(store, ls)
       return ls
     } catch {
       idb = null
@@ -58,6 +75,31 @@ function readLocal(): unknown | null {
   return raw ? JSON.parse(raw) : null
 }
 
+function readLocalSaved(): number | null {
+  try {
+    const raw = localStorage.getItem(SAVED_KEY)
+    return raw ? Number(raw) || null : null
+  } catch {
+    return null
+  }
+}
+
+/** La copie de localStorage (repli) est plus récente que celle d'IndexedDB. Sans heure des deux côtés : IndexedDB. */
+export function preferLocal(localSaved: number | null, idbSaved: unknown): boolean {
+  return localSaved != null && localSaved > (Number(idbSaved) || 0)
+}
+
+/** IndexedDB remis à jour avec la copie de localStorage ; raté, la prochaine écriture le refera en entier. */
+async function writeBack(store: UseStore, data: unknown): Promise<void> {
+  try {
+    const d = (data ?? {}) as Record<string, unknown>
+    await setMany([[DATA_KEY, data], [LIVE_KEY, { active: d.active ?? null, restTimer: d.restTimer ?? null }], [SAVED_KEY, stamp()]], store)
+    blobInIdb = true
+  } catch {
+    /* rien de perdu : localStorage reste la copie la plus récente */
+  }
+}
+
 /** Données chargées : la séance en cours rangée à part l'emporte sur celle du gros bloc (plus récente). */
 export function mergeLive(blob: unknown, live: unknown): unknown {
   if (!blob || typeof blob !== 'object' || !live || typeof live !== 'object') return blob
@@ -70,21 +112,34 @@ export function isHotOnly(changed: readonly string[], hadSaved: boolean): boolea
   return hadSaved && changed.length > 0 && changed.every((k) => (LIVE_FIELDS as readonly string[]).includes(k))
 }
 
-/** `hotOnly` : n'écrit que la séance en cours et le chrono (IndexedDB) ; sinon tout, en une transaction. */
+/**
+ * `hotOnly` : n'écrit que la séance en cours et le chrono (IndexedDB), si le gros bloc y est déjà ; sinon tout,
+ * en une transaction. Une écriture ratée réessaie une fois avec une nouvelle connexion avant le repli.
+ */
 export async function saveData(data: { active: unknown; restTimer: unknown }, hotOnly = false): Promise<void> {
   if (mode === 'idb' && idb) {
-    try {
-      const live = { active: data.active, restTimer: data.restTimer }
-      if (hotOnly) await set(LIVE_KEY, live, idb)
-      else await setMany([[DATA_KEY, data], [LIVE_KEY, live]], idb)
-      return
-    } catch {
-      mode = 'local'
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) idb = null
+      const store = getIdb()
+      if (!store) break
+      try {
+        const live = { active: data.active, restTimer: data.restTimer }
+        if (hotOnly && blobInIdb) await set(LIVE_KEY, live, store)
+        else {
+          await setMany([[DATA_KEY, data], [LIVE_KEY, live], [SAVED_KEY, stamp()]], store)
+          blobInIdb = true
+        }
+        return
+      } catch {
+        /* connexion perdue (iPhone, après l'arrière-plan) : une nouvelle, puis le repli */
+      }
     }
+    mode = 'local'
   }
   if (mode === 'local') {
     try {
       localStorage.setItem(DATA_KEY, JSON.stringify(data))
+      localStorage.setItem(SAVED_KEY, String(stamp()))
     } catch {
       mode = 'memory'
     }
@@ -101,8 +156,10 @@ export async function clearData(): Promise<void> {
     /* ignore */
   }
   memoryPhotos.clear()
+  blobInIdb = false
   try {
     localStorage.removeItem(DATA_KEY)
+    localStorage.removeItem(SAVED_KEY)
   } catch {
     /* ignore */
   }

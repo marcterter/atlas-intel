@@ -27,6 +27,13 @@ export function morningPending(weighins: WeighIn[], daylogs: Record<ISODate, Day
   return hour < 14 && (!weighins.some((w) => w.date === today) || daylogs[today]?.sleepH == null)
 }
 
+/** Sous-titre du ressenti du matin : ce qui manque encore (la pesée faite ne se redemande pas). */
+export function morningLabel(weighed: boolean, sleepLogged: boolean): string {
+  if (weighed && !sleepLogged) return 'Nuit à noter'
+  if (!weighed && sleepLogged) return 'Pesée à noter'
+  return weighed ? 'Pesée et nuit notées ✓' : 'Pesée et nuit à noter'
+}
+
 export function latestWeight(list: WeighIn[], upTo?: ISODate): WeighIn | undefined {
   let best: WeighIn | undefined
   for (const w of list) {

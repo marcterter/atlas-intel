@@ -236,3 +236,96 @@ test('pas illisibles : la synchro s’arrête avant l’envoi, comme avant', asy
   assert.equal(pushes().length, 0, 'rien d’envoyé')
   assert.equal(dirtyCount(useStore.getState()), 1)
 })
+
+test('« Récupérer » (fiche Pas) pendant un envoi seul : les pas sont bien relus juste après', async () => {
+  food('riz')
+  holdNext = true
+  const push = syncNow({ pushOnly: true })
+  await until(() => holdPush.length === 1)
+  const pull = syncNow({ pullOnly: true })
+  assert.notEqual(pull, push, 'pas la synchro sans lecture qui tourne')
+  holdPush[0]({ ok: true, version: 13 })
+  await push
+  const r = await pull
+  assert.ok(r.ok)
+  assert.equal(calls.filter((c) => c.url.includes('action=steps')).length, 1, 'les pas sont lus')
+})
+
+test('note enregistrée juste avant de verrouiller : elle part avant les lectures et l’envoi des données', async () => {
+  food('riz')
+  useStore.getState().addAgentNote({ kind: 'journee', date: todayISO(), text: 'mal dormi, apéro hier' })
+  await syncNow({ notesFirst: true })
+  const order = calls.map((c) => (c.method === 'GET' ? new URL(c.url).searchParams.get('action') : c.body?.action))
+  assert.equal(order[0], 'note_put', order.join(' → '))
+  assert.equal(order.filter((a) => a === 'note_put').length, 1, 'une seule fois')
+  assert.ok(order.includes('push'))
+})
+
+test('notes : une refusée (photo perdue, script) ne bloque pas les suivantes ; compte rendu de séance recopié au passage', async () => {
+  const today = todayISO()
+  // Photo seule dont l'image n'est plus sur le téléphone, puis une note refusée par le script, puis une note normale.
+  const lost = useStore.getState().addAgentNote({ kind: 'repas', date: today, meal: 'diner', text: '', photo: 'ph_disparue' })
+  const refused = useStore.getState().addAgentNote({ kind: 'journee', date: today, text: 'REFUSE' })
+  const ok = useStore.getState().addAgentNote({ kind: 'journee', date: today, text: 'Mal dormi, 6 h' })
+  // Séance du jour : son compte rendu, jamais recopié (récap quitté téléphone verrouillé).
+  useStore.setState({ sessions: [{ id: 's1', routineId: null, name: 'Upper A', date: today, startedAt: Date.now() - 3600e3, endedAt: Date.now(), exercises: [], note: 'Épaule qui tire au développé' }] })
+  const stub = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+    if (body?.action === 'note_put' && body.texte === 'REFUSE') {
+      calls.push({ url: String(input), method: 'POST', body })
+      return json({ ok: false, error: 'Note vide' })
+    }
+    return stub(input, init)
+  }) as typeof fetch
+  await syncNow()
+  const puts = calls.filter((c) => c.body?.action === 'note_put')
+  const st = useStore.getState()
+  const by = (id: string) => st.agentNotes!.find((n) => n.id === id)!
+  assert.ok(!puts.some((c) => c.body?.id === lost), 'photo introuvable et pas de texte : rien n’est envoyé')
+  assert.match(by(lost).sendError ?? '', /Photo introuvable/)
+  assert.equal(by(refused).sendError, 'Note vide')
+  assert.ok(by(ok).sent, 'la note d’après part quand même')
+  const mirror = st.agentNotes!.find((n) => n.fromSessionNote)
+  assert.ok(mirror?.sent, 'le compte rendu de la séance est recopié et envoyé')
+  assert.equal(puts.find((c) => c.body?.id === mirror!.id)?.body?.seance, 'Upper A')
+  // Le compte rendu de la journée porte la séance du jour : l'agent y trouve les exercices.
+  assert.equal(puts.find((c) => c.body?.id === ok)?.body?.seance, 'Upper A')
+  // Une fois corrigée, la note refusée repart et perd son erreur.
+  useStore.getState().updateAgentNote(refused, { text: 'Corrigée' })
+  assert.equal(useStore.getState().agentNotes!.find((n) => n.id === refused)!.sendError, undefined)
+})
+
+test('jour refusé par le sheet du coach (ligne pas encore créée) : renvoyé à la synchro complète suivante', async () => {
+  const today = todayISO()
+  food('riz')
+  let refuse = true
+  const stub = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+    if (body?.action === 'push') {
+      calls.push({ url: String(input), method: 'POST', body })
+      const days = (body.days as { date: string }[]).map((d) => d.date)
+      return json(refuse ? { ok: true, version: 13, coach: { ok: false, message: `date(s) absente(s) du suivi journalier : ${days.join(', ')}`, missing: { days, sessions: [] } } } : { ok: true, version: 13, coach: { ok: true } })
+    }
+    return stub(input, init)
+  }) as typeof fetch
+  const r = await syncNow()
+  assert.match(r.message, /coach : date\(s\) absente\(s\).*renvoyé à la prochaine synchro/)
+  assert.equal(dirtyCount(useStore.getState()), 0, 'ton sheet, lui, est à jour')
+  assert.deepEqual(useStore.getState().sync.coachRetry?.days, [today])
+  // Envoi seul après une saisie : pas de renvoi (pas de boucle toutes les 12 s).
+  calls = []
+  await syncNow({ pushOnly: true })
+  assert.equal(pushes().length, 0)
+  // Le coach a créé la ligne : la synchro complète suivante renvoie le jour, puis plus rien.
+  refuse = false
+  calls = []
+  await syncNow()
+  assert.deepEqual((pushes()[0]?.body?.days as { date: string }[]).map((d) => d.date), [today])
+  assert.equal(useStore.getState().sync.coachRetry, null)
+  // Script sans détail (v13 déployé) : les dates se lisent dans son message.
+  const { coachMissing } = await import('../src/lib/sync.ts')
+  assert.deepEqual(coachMissing({ ok: false, message: 'date(s) absente(s) du suivi journalier : 2026-11-29, 2026-11-30' }), { days: ['2026-11-29', '2026-11-30'], sessions: [] })
+  assert.deepEqual(coachMissing({ ok: true }), { days: [], sessions: [] })
+})

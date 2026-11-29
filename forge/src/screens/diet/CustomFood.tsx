@@ -5,7 +5,7 @@ import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { uid } from '../../lib/id.ts'
 import { fmt } from '../../lib/format.ts'
-import { AGENT_PORTION, MEALS, MEAL_LABEL, ZERO, followKcal, rescale } from '../../lib/nutrition.ts'
+import { AGENT_PORTION, MEALS, MEAL_LABEL, ZERO, macrosLookIncomplete, quickKcal, rescale } from '../../lib/nutrition.ts'
 import { QUICK_PRESETS } from '../../data/foods.ts'
 import type { Food, ISODate, MealId, Nutrients } from '../../lib/types.ts'
 
@@ -157,10 +157,14 @@ export function QuickAdd({ date, meal: initialMeal, entryId }: { date: ISODate; 
   const [fat, setFat] = useState<number | null>(orig ? start.fat : null)
   const [fiber, setFiber] = useState<number | null>(orig && orig.n.fiber != null ? r1(orig.n.fiber) : null)
   // Les kcal suivent les macros depuis cette base (+ 4/4/9 × l'écart) : l'écart d'étiquette, que vérifie le ⚠, est gardé.
+  // Ligne en kcal seules (ou macros incomplètes, le ⚠) : les macros saisies comblent ce qui manquait, sans s'ajouter.
   const [base, setBase] = useState<Nutrients>(start)
+  const [consistent] = useState(() => !orig || !macrosLookIncomplete(orig.n))
   // Valeurs d'où repart un changement de quantité (jamais d'un chiffre en cours de frappe) ; null : à reprendre.
   const anchor = useRef<{ grams: number; n: Nutrients } | null>(null)
-  const auto = Math.round(followKcal(base, { protein: protein ?? 0, carbs: carbs ?? 0, fat: fat ?? 0 }))
+  // Dernière quantité valable : un champ vidé un instant ne casse pas la mise à l'échelle qui suit.
+  const lastGrams = useRef(orig && orig.grams > 0 ? orig.grams : 0)
+  const auto = Math.round(quickKcal(base, { protein: protein ?? 0, carbs: carbs ?? 0, fat: fat ?? 0 }, consistent))
   const computed = kcal ?? auto
   const valid = orig ? !hasQty || (grams ?? 0) > 0 : computed > 0
   const n: Nutrients = { kcal: computed, protein: protein ?? 0, carbs: carbs ?? 0, fat: fat ?? 0, fiber: fiber ?? 0 }
@@ -171,9 +175,11 @@ export function QuickAdd({ date, meal: initialMeal, entryId }: { date: ISODate; 
   }
   // Nouvelle quantité : les cinq valeurs suivent, en proportion.
   const changeGrams = (g: number | null) => {
-    const a = anchor.current ?? (anchor.current = { grams: grams ?? 0, n })
+    const a = anchor.current ?? (anchor.current = { grams: grams ?? lastGrams.current, n })
     setGrams(g)
-    if (g == null || !(g > 0) || !(a.grams > 0)) return
+    if (g == null || !(g > 0)) return
+    lastGrams.current = g
+    if (!(a.grams > 0)) return
     const s = rescale(a.n, a.grams, g)
     const next = { kcal: s.kcal, protein: r1(s.protein), carbs: r1(s.carbs), fat: r1(s.fat), fiber: r1(s.fiber) }
     setProtein(next.protein)

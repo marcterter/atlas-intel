@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { followKcal, mealRecents, rescale, unexplainedKcal } from '../src/lib/nutrition.ts'
+import { entryNeedsCheck, followKcal, isAlcohol, macrosLookIncomplete, mealRecents, quickKcal, rescale, unexplainedDayKcal, unexplainedKcal } from '../src/lib/nutrition.ts'
 import { defaultData, useStore } from '../src/store/store.ts'
 import type { FoodEntry } from '../src/lib/types.ts'
 
@@ -33,6 +33,35 @@ test('followKcal : les kcal suivent les macros corrigées et gardent l’écart 
   assert.equal(followKcal(label, label), 300, 'sans changement : les kcal de départ')
   assert.equal(followKcal({ kcal: 0, protein: 0, carbs: 0, fat: 0 }, { protein: 20, carbs: 30, fat: 10 }), 290, 'ajout rapide : 4/4/9')
   assert.equal(followKcal({ kcal: 50, protein: 0, carbs: 0, fat: 20 }, { protein: 0, carbs: 0, fat: 0 }), 0, 'jamais négatif')
+})
+
+test('ajout rapide en kcal seules (« Resto midi » 900 kcal, ⚠) : les macros saisies comblent ce qui manquait, sans s’ajouter', () => {
+  const resto = { kcal: 900, protein: 0, carbs: 0, fat: 0, fiber: 0 }
+  assert.equal(macrosLookIncomplete(resto), true)
+  const consistent = !macrosLookIncomplete(resto)
+  // P 40 · G 100 · L 30 = 830 kcal : les 900 kcal notées restent (avant : 900 → 1 730).
+  const typed = [{ protein: 40, carbs: 0, fat: 0 }, { protein: 40, carbs: 100, fat: 0 }, { protein: 40, carbs: 100, fat: 30 }]
+  assert.deepEqual(typed.map((m) => quickKcal(resto, m, consistent)), [900, 900, 900])
+  const kcal = quickKcal(resto, typed[2], consistent)
+  assert.equal(macrosLookIncomplete({ ...resto, ...typed[2], kcal }), false, 'le ⚠ s’en va')
+  // Des macros qui dépassent les kcal notées : elles font foi.
+  assert.equal(quickKcal(resto, { protein: 50, carbs: 120, fat: 40 }, consistent), 1040)
+  // Ligne cohérente (estimation de l'agent complète) : les kcal suivent l'écart, comme avant.
+  const pizza = { kcal: 882, protein: 38, carbs: 90, fat: 40, fiber: 0 }
+  assert.equal(macrosLookIncomplete(pizza), false)
+  assert.equal(quickKcal(pizza, { protein: 38, carbs: 80, fat: 40 }, true), followKcal(pizza, { protein: 38, carbs: 80, fat: 40 }))
+})
+
+test('bière, vin, apéro : leurs kcal d’alcool ne valent pas « ⚠ macros à vérifier »', () => {
+  const beer = { name: '2 bières', n: { kcal: 300, protein: 0, carbs: 25, fat: 0, fiber: 0 } }
+  assert.equal(macrosLookIncomplete(beer.n), true, 'l’alcool n’est pas dans P/G/L')
+  assert.equal(entryNeedsCheck(beer), false)
+  for (const n of ['Bière blonde 50 cl', 'Verre de vin rouge', 'Apéro chez Paul', 'Spritz', 'Pastis', 'Rhum coca', 'Coupe de champagne']) assert.equal(isAlcohol(n), true, n)
+  for (const n of ['Vinaigrette', 'Pâtes bolo', 'Riz cantonais', 'Pain de mie']) assert.equal(isAlcohol(n), false, n)
+  const resto = { name: 'Resto midi', n: { kcal: 900, protein: 0, carbs: 0, fat: 0, fiber: 0 } }
+  assert.equal(entryNeedsCheck(resto), true, 'un ajout rapide en kcal seules, lui, reste à vérifier')
+  // L'écart du jour ne compte plus la bière : il ne reste que celui du resto.
+  assert.equal(unexplainedDayKcal([beer, resto]), 900)
 })
 
 test('mealRecents : d’abord ce qu’il prend à ce repas (nombre de prises, puis le plus récent), ensuite les autres récents', () => {

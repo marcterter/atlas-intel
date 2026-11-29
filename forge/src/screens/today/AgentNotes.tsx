@@ -19,7 +19,10 @@ import {
   sessionForNote,
   sessionPart,
 } from "../../lib/agentNotes.ts";
-import { commitDebrief } from "../training/debrief.ts";
+import {
+  editSessionDebrief,
+  saveSessionDebrief,
+} from "../training/debrief.ts";
 import type {
   AgentNote,
   AgentNoteKind,
@@ -58,7 +61,6 @@ export function NoteEditor({
     noteId ? (s.agentNotes ?? []).find((n) => n.id === noteId) : undefined,
   );
   const sessions = useStore((s) => s.sessions);
-  const updateSession = useStore((s) => s.updateSession);
   const add = useStore((s) => s.addAgentNote);
   const update = useStore((s) => s.updateAgentNote);
   const del = useStore((s) => s.deleteAgentNote);
@@ -133,16 +135,16 @@ export function NoteEditor({
 
   const save = () => {
     if (mirrorOf) {
-      const text = draft.text.trim();
-      updateSession(mirrorOf.id, (s) => ({ ...s, note: text }));
-      commitDebrief(mirrorOf.id);
+      // Vidé : « Compte rendu retiré · Annuler » (la séance fait foi, les deux agents la lisent).
+      const removed = saveSessionDebrief(mirrorOf.id, draft.text.trim());
       ui.pop();
-      ui.toast(
-        configured
-          ? "Compte rendu de la séance enregistré · l’agent de nuit s’en occupe"
-          : "Compte rendu de la séance enregistré",
-        "ok",
-      );
+      if (!removed)
+        ui.toast(
+          configured
+            ? "Compte rendu de la séance enregistré · l’agent de nuit s’en occupe"
+            : "Compte rendu de la séance enregistré",
+          "ok",
+        );
       return;
     }
     const n = {
@@ -164,7 +166,23 @@ export function NoteEditor({
         : "Noté · relie Google Sheets pour que l’agent la reçoive",
       "ok",
     );
-    if (configured) void syncNow();
+    // La note part avant le reste de la synchro : le téléphone est souvent verrouillé juste après.
+    if (configured) void syncNow({ notesFirst: true });
+  };
+
+  // « Séance · … » : c'est le compte rendu de la séance elle-même (le même que sur le récap), pas un deuxième.
+  const editSession = (id: string) => {
+    const extra = draft.text;
+    ui.pop();
+    void editSessionDebrief(id, extra).then((r) => {
+      if (r === "saved")
+        ui.toast(
+          configured
+            ? "Compte rendu de la séance enregistré · l’agent de nuit s’en occupe"
+            : "Compte rendu de la séance enregistré",
+          "ok",
+        );
+    });
   };
 
   return (
@@ -215,10 +233,16 @@ export function NoteEditor({
               <button
                 key={d}
                 className={`chip ${draft.date === d ? "active" : ""}`}
-                onClick={() =>
-                  d !== draft.date &&
-                  setDraft({ ...draft, date: d, sessionId: undefined })
-                }
+                onClick={() => {
+                  if (d === draft.date) return;
+                  // Pas de séance ce jour-là : retour sur « Ma journée ».
+                  const kind =
+                    draft.kind === "seance" &&
+                    !sessions.some((x) => x.date === d)
+                      ? "journee"
+                      : draft.kind;
+                  setDraft({ ...draft, date: d, kind, sessionId: undefined });
+                }}
               >
                 {cap(relativeDay(d))}
               </button>
@@ -290,7 +314,9 @@ export function NoteEditor({
                 key={s.id}
                 className={`chip ${draft.kind === "seance" && target?.id === s.id ? "active" : ""}`}
                 onClick={() =>
-                  setDraft({ ...draft, kind: "seance", sessionId: s.id })
+                  !existing && !s.imported
+                    ? editSession(s.id)
+                    : setDraft({ ...draft, kind: "seance", sessionId: s.id })
                 }
               >
                 Séance · {s.name}
@@ -400,7 +426,9 @@ export function WaitingNotesLine() {
   if (!waiting.length) return null;
   const n = waiting.length;
   const unsent = waiting.filter((x) => x.sent !== noteKey(x)).length;
+  const refused = waiting.filter((x) => x.sendError).length;
   const s = (k: number) => (k > 1 ? "s" : "");
+  // Court, comme la fiche : ce qui reste sur le téléphone ne doit pas être la partie coupée.
   return (
     <button
       className="list-item"
@@ -408,13 +436,16 @@ export function WaitingNotesLine() {
       onClick={() => ui.push(<WaitingNotesSheet />)}
     >
       <span className="grow small ellipsis">
-        {n} note{s(n)} pour l’agent de nuit
-        {unsent > 0 && (
-          <span className="faint">
-            {" "}
-            · {unsent < n ? `${unsent} ` : ""}pas encore envoyée
-            {s(unsent < n ? unsent : n)}
-          </span>
+        {n} note{s(n)} pour cette nuit
+        {refused > 0 ? (
+          <span className="warn"> · {refused} à revoir</span>
+        ) : (
+          unsent > 0 && (
+            <span className="faint">
+              {" "}
+              · {unsent < n ? `${unsent} ` : ""}sur le tél.
+            </span>
+          )
         )}
       </span>
       <Icon name="chevron-right" size={16} />
@@ -444,12 +475,19 @@ export function WaitingNotesSheet() {
 
 function WaitingRow({ n }: { n: AgentNote }) {
   const thumb = usePhotoUrl(n.photo);
+  const sessionName = useStore((s) =>
+    n.fromSessionNote
+      ? s.sessions.find((x) => x.id === n.sessionId)?.name
+      : undefined,
+  );
   const what =
     n.kind === "repas"
       ? `${MEAL_LABEL[n.meal ?? "diner"]}`
-      : n.kind === "seance"
-        ? "Séance"
-        : "Journée";
+      : n.fromSessionNote
+        ? `Compte rendu · ${sessionName ?? "séance"}`
+        : n.kind === "seance"
+          ? "Séance"
+          : "Journée";
   return (
     <button
       className="note-row"
@@ -466,10 +504,20 @@ function WaitingRow({ n }: { n: AgentNote }) {
         <span className="small bold">
           {what} · {relativeDay(n.date).toLowerCase()}
         </span>
-        <span className="tiny faint ellipsis">{n.text || "Photo seule"}</span>
+        {n.sendError ? (
+          <span className="tiny warn ellipsis">⚠ {n.sendError}</span>
+        ) : (
+          <span className="tiny faint ellipsis">
+            {n.text || "Photo seule"}
+          </span>
+        )}
       </span>
       <span className="tiny faint">
-        {n.sent === noteKey(n) ? "envoyée" : "sur le tél."}
+        {n.sent === noteKey(n)
+          ? "envoyée"
+          : n.sendError
+            ? "pas partie"
+            : "sur le tél."}
       </span>
     </button>
   );
@@ -514,6 +562,13 @@ function ResultBlock({
         .filter(Boolean)
         .join(" · ")
     : "";
+  // Une ligne par exercice : on voit où chaque note va avant d'appliquer.
+  const sessionLines = part
+    ? [
+        ...(part.note ? [{ name: "", note: part.note }] : []),
+        ...part.exercises,
+      ]
+    : [];
   const hasAction =
     picked.length > 0 ||
     (day && dayLabels.length > 0) ||
@@ -547,7 +602,12 @@ function ResultBlock({
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="small bold">{title}</div>
           {note.text && (
-            <div className="tiny faint ellipsis-2">« {note.text} »</div>
+            // Espaces insécables fines : le « » » ne part jamais seul à la ligne.
+            <div className="tiny faint ellipsis-2">
+              «{"\u202f"}
+              {note.text.trim()}
+              {"\u202f"}»
+            </div>
           )}
         </div>
       </div>
@@ -615,9 +675,14 @@ function ResultBlock({
             checked={session}
             onChange={(e) => setSession(e.target.checked)}
           />
-          <span className="grow small">
-            <span className="faint">Notes · {target.name} : </span>
-            {sessionText}
+          <span className="grow small stack" style={{ gap: 3 }}>
+            <span className="faint">Notes · {target.name}</span>
+            {sessionLines.map((e, i) => (
+              <span key={i}>
+                {e.name && <b>{e.name} : </b>}
+                {e.note}
+              </span>
+            ))}
           </span>
         </label>
       )}

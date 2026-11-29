@@ -21,7 +21,7 @@ import {
   insertSet,
   lastSetAt,
   nearestFilled,
-  nextSetAfter,
+  planDoneAfter,
   removeExercise,
   removeSet,
   replaceExercise,
@@ -168,7 +168,7 @@ export function ActiveSession() {
           </span>
           {lastTime && (
             <button className="live-last" onClick={() => ui.push(<SessionDetail sessionId={lastTime.id} />)}>
-              Dernière fois <Icon name="chevron-right" size={16} />
+              Dernière fois · {relativeDay(lastTime.date).toLowerCase()} <Icon name="chevron-right" size={16} />
             </button>
           )}
         </div>
@@ -297,8 +297,8 @@ const ExerciseBlock = memo(function ExerciseBlock({
     }
     if (becameDone) {
       const s = useStore.getState().active
-      // Dernière série de la séance : pas de repos, plus rien à faire après.
-      if (s && nextSetAfter(s, ex.uid) === null) {
+      // Dernière série prévue du programme : pas de repos, plus rien à faire après.
+      if (s && planDoneAfter(s, ex.uid)) {
         clearRest()
         if (hapticsOn) haptic(true)
         return
@@ -569,7 +569,18 @@ const ExerciseBlock = memo(function ExerciseBlock({
       })}
 
       <div className="row" style={{ marginTop: 8 }}>
-        <button className="btn soft small grow" onClick={() => updateActive((s) => addSet(s, ex.uid))}>
+        <button
+          className="btn soft small grow"
+          onClick={() => {
+            // Série en plus après la dernière prévue (pas de repos lancé) : le repos démarre, pour ce qu'il en reste.
+            const st = useStore.getState()
+            const skipped = allDone && autoRest && !st.restTimer && !!st.active && planDoneAfter(st.active, ex.uid)
+            const last = Math.max(0, ...ex.sets.map((x) => x.doneAt ?? 0))
+            if (!updateActive((s) => addSet(s, ex.uid)) || !skipped || !last) return
+            const left = Math.round(ex.restSec - (Date.now() - last) / 1000)
+            if (left > 5) startRest(left, ex.uid)
+          }}
+        >
           <Icon name="plus" size={18} /> Série
         </button>
         {!showNote && (

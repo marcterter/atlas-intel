@@ -307,13 +307,23 @@ async function pullNoteResults(url: string, token: string): Promise<void> {
   }
 }
 
+/** Comptes rendus de séance en cours de saisie (récap ouvert) : le rattrapage les laisse, ils partent à la fermeture. */
+const editingDebriefs = new Set<string>()
+
+export function setEditingDebrief(sessionId: string, on: boolean) {
+  if (on) editingDebriefs.add(sessionId)
+  else editingDebriefs.delete(sessionId)
+}
+
 /**
  * Photos de repas et comptes rendus pour l'agent de nuit : envoyés au sheet (script v13), quelques-uns par
  * synchro ; les notes supprimées dans l'app en sont retirées.
  */
 async function uploadNotes(url: string, token: string): Promise<number> {
+  if ((useStore.getState().sync.scriptVersion ?? 0) < 13) return 0
+  // Rattrapage : compte rendu écrit sur un récap quitté sans sortir du champ (téléphone verrouillé, app fermée).
+  useStore.getState().mirrorRecentDebriefs((id) => editingDebriefs.has(id))
   const st = useStore.getState()
-  if ((st.sync.scriptVersion ?? 0) < 13) return 0
   const removed: string[] = []
   for (const id of (st.agentNotesDel ?? []).slice(0, 10)) {
     const r = await post(url, { action: 'note_del', token, id })
@@ -321,11 +331,18 @@ async function uploadNotes(url: string, token: string): Promise<number> {
   }
   if (removed.length) useStore.getState().clearAgentNotesDel(removed)
   let sent = 0
-  for (const n of notesToSend(st.agentNotes ?? []).slice(0, 5)) {
+  // Une note refusée (photo perdue…) ne bloque pas les suivantes : elle passe après elles.
+  const list = notesToSend(st.agentNotes ?? []).sort((a, b) => Number(!!a.sendError) - Number(!!b.sendError))
+  for (const n of list.slice(0, 5)) {
     const key = noteKey(n)
     const blob = n.photo ? await getPhoto(n.photo) : undefined
+    if (n.photo && !blob && !n.text.trim()) {
+      useStore.getState().markAgentNoteError(n.id, 'Photo introuvable sur ce téléphone : reprends-la ou supprime la note')
+      continue
+    }
     const photo = blob ? await blobToBase64(await compressImage(blob, 1280, 0.75)) : null
-    const session = n.kind === 'seance' ? sessionForNote(n, st.sessions) : null
+    // Séance du jour aussi pour le compte rendu de la journée : l'agent y retrouve les noms des exercices.
+    const session = n.kind !== 'repas' ? sessionForNote(n, st.sessions) : null
     const r = await post(url, {
       action: 'note_put',
       token,
@@ -337,24 +354,33 @@ async function uploadNotes(url: string, token: string): Promise<number> {
       texte: n.text.trim(),
       ...(photo ? { photo } : { sansPhoto: true }),
     })
-    if (!r.ok) throw new Error(String(r.error ?? 'Envoi de note impossible'))
+    // Refusée par le script : notée sur la note, les suivantes partent quand même.
+    if (!r.ok) {
+      useStore.getState().markAgentNoteError(n.id, String(r.error ?? 'Envoi refusé par le script'))
+      continue
+    }
     useStore.getState().markAgentNoteSent(n.id, key)
     sent++
   }
   return sent
 }
 
+async function uploadNotesSafe(url: string, token: string): Promise<number> {
+  try {
+    return await uploadNotes(url, token)
+  } catch {
+    // Hors connexion : on réessaiera à la prochaine synchro.
+    return 0
+  }
+}
+
 /** Photos de bilan puis notes pour l'agent de nuit ; une erreur n'arrête pas la synchro. */
-async function uploadExtras(url: string, token: string): Promise<string> {
+async function uploadExtras(url: string, token: string, early = 0): Promise<string> {
   const parts: string[] = []
   const photos = await uploadPhotosSafe(url, token)
   if (photos) parts.push(photosText(photos))
-  try {
-    const n = await uploadNotes(url, token)
-    if (n) parts.push(`${n} note${n > 1 ? 's' : ''} pour l’agent de nuit`)
-  } catch {
-    /* on réessaiera à la prochaine synchro */
-  }
+  const n = early + (await uploadNotesSafe(url, token))
+  if (n) parts.push(`${n} note${n > 1 ? 's' : ''} pour l’agent de nuit`)
   return parts.join(' · ')
 }
 
@@ -363,10 +389,15 @@ export interface SyncOptions {
   pullOnly?: boolean
   /** Après une modification : on envoie sans relire les pas, conseils et réponses de l'agent. */
   pushOnly?: boolean
+  /** Note ou compte rendu tout juste enregistré (téléphone bientôt verrouillé) : il part avant tout le reste. */
+  notesFirst?: boolean
 }
 
 let running: Promise<SyncResult> | null = null
+/** La synchro en cours relit les pas (pas l'envoi seul qui suit une modification). */
+let runningPulls = false
 let queued: Promise<SyncResult> | null = null
+let queuedNotesFirst = false
 
 /**
  * Récupère les pas envoyés par le Raccourci iOS puis envoie les modifications locales. Demandée pendant une
@@ -374,18 +405,56 @@ let queued: Promise<SyncResult> | null = null
  */
 export function syncNow(opts: SyncOptions = {}): Promise<SyncResult> {
   if (!running) {
+    runningPulls = !opts.pushOnly
     running = doSync(opts).finally(() => {
       running = null
     })
     return running
   }
-  if (opts.pullOnly) return running
+  // « Récupérer » (fiche Pas) pendant une synchro qui relit déjà les pas : la même suffit.
+  if (opts.pullOnly && runningPulls) return running
+  if (opts.notesFirst) queuedNotesFirst = true
   const next = () => {
     queued = null
-    return syncNow()
+    const notesFirst = queuedNotesFirst
+    queuedNotesFirst = false
+    return syncNow(notesFirst ? { notesFirst } : {})
   }
   queued ??= running.then(next, next)
   return queued
+}
+
+type CoachRetry = { days: ISODate[]; sessions: string[] }
+const isoDate = (d: unknown): d is ISODate => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
+
+/** Jours et séances que le sheet du coach n'a pas pris, encore à renvoyer (14 derniers jours). */
+export function coachRetryOf(s: Pick<State, 'sync' | 'sessions'>, today: ISODate): CoachRetry {
+  const since = addDays(today, -13)
+  const r = s.sync.coachRetry
+  return {
+    days: (r?.days ?? []).filter((d) => d >= since && d <= today),
+    sessions: (r?.sessions ?? []).filter((id) => {
+      const x = s.sessions.find((y) => y.id === id)
+      return !!x && !x.imported && x.date >= since
+    }),
+  }
+}
+
+/**
+ * Ce que le sheet du coach a refusé à un envoi (ligne du jour ou semaine pas encore créée). Avec un script
+ * qui ne le détaille pas, les dates se lisent dans son message.
+ */
+export function coachMissing(coach: { ok?: boolean; message?: string; missing?: { days?: unknown; sessions?: unknown } } | null | undefined): CoachRetry {
+  if (!coach || coach.ok !== false) return { days: [], sessions: [] }
+  const m = coach.missing
+  if (m && typeof m === 'object') {
+    return {
+      days: (Array.isArray(m.days) ? m.days : []).filter(isoDate),
+      sessions: (Array.isArray(m.sessions) ? m.sessions : []).filter((x): x is string => typeof x === 'string' && !!x),
+    }
+  }
+  const dates = /absente\(s\) du suivi journalier : ([\d, -]+)/.exec(coach.message ?? '')
+  return { days: dates ? dates[1].split(',').map((d) => d.trim()).filter(isoDate) : [], sessions: [] }
 }
 
 /** Pas du Raccourci iOS (30 derniers jours) ; renvoie le nombre de jours mis à jour. */
@@ -413,11 +482,14 @@ function contexteKeyOf(payload: { contexte: unknown; ecarts: unknown }): string 
   return hashText(`${todayISO()}|${JSON.stringify(payload.contexte)}|${JSON.stringify(payload.ecarts)}`)
 }
 
-async function doSync({ pullOnly, pushOnly }: SyncOptions): Promise<SyncResult> {
+async function doSync({ pullOnly, pushOnly, notesFirst }: SyncOptions): Promise<SyncResult> {
   const st = useStore.getState()
   if (!isConfigured(st)) return { ok: false, pushed: 0, pulledSteps: 0, message: 'Synchronisation non configurée' }
   const { url, token } = st.sync
   let pulledSteps = 0
+  // Note tout juste enregistrée : elle part avant les lectures et l'envoi des données, au cas où l'iPhone
+  // suspendrait l'app peu après le verrouillage.
+  const early = notesFirst && !pullOnly ? await uploadNotesSafe(url, token) : 0
   if (!pushOnly) {
     // Les trois lectures en même temps ; conseils et réponses de l'agent gèrent leurs propres erreurs.
     const [steps] = await Promise.allSettled([pullSteps(url, token), pullConseils(url, token), pullNoteResults(url, token)])
@@ -431,26 +503,45 @@ async function doSync({ pullOnly, pushOnly }: SyncOptions): Promise<SyncResult> 
   if (pullOnly) return { ok: true, pushed: 0, pulledSteps, message: 'Pas à jour' }
 
   const state = useStore.getState()
+  const today = todayISO()
+  // Ce que le sheet du coach avait refusé repart avec une synchro complète (pas avec l'envoi seul d'après une saisie).
+  const retry = pushOnly ? { days: [], sessions: [] } : coachRetryOf(state, today)
+  const zeros = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, 0]))
   const snap: DirtyState = structuredClone(state.dirty)
-  const count = Object.keys(snap.days).length + Object.keys(snap.sessions).length + Object.keys(snap.checkins).length
-  const payload = buildPayload(state, snap)
+  const sending: DirtyState = { days: { ...zeros(retry.days), ...snap.days }, sessions: { ...zeros(retry.sessions), ...snap.sessions }, checkins: snap.checkins }
+  const count = Object.keys(sending.days).length + Object.keys(sending.sessions).length + Object.keys(sending.checkins).length
+  const payload = buildPayload(state, sending)
   const contexteKey = contexteKeyOf(payload)
   if (count === 0 && contexteKey === state.sync.contexteKey) {
-    const sent = await uploadExtras(url, token)
+    const sent = await uploadExtras(url, token, early)
     return { ok: true, pushed: 0, pulledSteps, message: sent || 'Tout est à jour' }
   }
   try {
     const r = await post(url, { action: 'push', token, app: 'forge', version: 1, ...payload })
     if (!r.ok) throw new Error(String(r.error ?? 'Erreur'))
-    useStore.getState().clearDirty(snap)
-    const coach = r.coach as { ok?: boolean; message?: string; info?: string } | undefined
-    const warn = coach && coach.ok === false ? ` (coach : ${coach.message ?? 'erreur'})` : ''
+    useStore.getState().clearDirty(sending)
+    const coach = r.coach as { ok?: boolean; message?: string; info?: string; missing?: { days?: unknown; sessions?: unknown } } | undefined
+    // Refusé par le sheet du coach : renvoyé à une prochaine synchro, avec ce qui attendait déjà.
+    const missing = coachMissing(coach)
+    const before = coachRetryOf(useStore.getState(), today)
+    const coachRetry: CoachRetry = {
+      days: [...new Set([...before.days.filter((d) => !(d in sending.days)), ...missing.days])],
+      sessions: [...new Set([...before.sessions.filter((id) => !(id in sending.sessions)), ...missing.sessions])],
+    }
+    const later = missing.days.length + missing.sessions.length ? ' · renvoyé à la prochaine synchro' : ''
+    const warn = coach && coach.ok === false ? ` (coach : ${coach.message ?? 'erreur'}${later})` : ''
     const info = coach?.info ? ` · ${coach.info}` : ''
     // Les scripts d'avant la version 4 ne renvoient pas leur version à l'envoi.
     const scriptVersion = Number(r.version) || 0
-    useStore.getState().setSync({ lastPushAt: Date.now(), lastError: warn ? warn.trim() : null, scriptVersion, contexteKey })
+    useStore.getState().setSync({
+      lastPushAt: Date.now(),
+      lastError: warn ? warn.trim() : null,
+      scriptVersion,
+      contexteKey,
+      coachRetry: coachRetry.days.length + coachRetry.sessions.length ? coachRetry : null,
+    })
     const old = scriptVersion < SCRIPT_VERSION ? ' · script à mettre à jour' : ''
-    const sent = await uploadExtras(url, token)
+    const sent = await uploadExtras(url, token, early)
     return { ok: true, pushed: count, pulledSteps, message: `Synchronisé${warn}${info}${old}${sent ? ` · ${sent}` : ''}` }
   } catch (e) {
     const message = friendlyError(e)

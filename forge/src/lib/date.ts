@@ -79,10 +79,10 @@ export function formatNumeric(iso: ISODate): string {
   return `${d}/${m}/${y}`
 }
 
-/** "Aujourd'hui", "Hier", "Il y a 3 jours", "lun. 9 novembre" */
+/** "Aujourd’hui", "Hier", "Il y a 3 jours", "lun. 9 novembre" */
 export function relativeDay(iso: ISODate, ref: ISODate = todayISO()): string {
   const n = diffDays(iso, ref)
-  if (n === 0) return "Aujourd'hui"
+  if (n === 0) return 'Aujourd’hui'
   if (n === 1) return 'Hier'
   if (n === -1) return 'Demain'
   if (n > 1 && n < 7) return `Il y a ${n} jours`

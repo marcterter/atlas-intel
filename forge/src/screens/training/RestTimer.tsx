@@ -107,7 +107,8 @@ export function RestTimerBar({ inSheet = false }: { inSheet?: boolean }) {
               {hint.target && <b className="num"> · {hint.target}</b>}
             </>
           ) : (
-            <span className="faint">Tout est fait : tu peux terminer.</span>
+            // Séance libre : elle se construit exercice après exercice.
+            <span className="faint">{active.routineId ? 'Tout est fait : tu peux terminer.' : 'Exercice suivant, ou Terminer.'}</span>
           )}
         </div>
       )}

@@ -37,3 +37,12 @@ test('écriture légère seulement si seuls la séance en cours ou le chrono ont
   assert.equal(isHotOnly(['active'], false), false, 'rien d’écrit encore (ou écriture ratée) : tout est réécrit')
   assert.equal(isHotOnly([], true), false)
 })
+
+test('lancement : la copie de repli (localStorage) gagne seulement si elle est plus récente que celle d’IndexedDB', async () => {
+  const { preferLocal } = await import('../src/store/persist.ts')
+  assert.equal(preferLocal(2000, 1000), true, 'IndexedDB perdu un moment : les saisies d’après sont dans localStorage')
+  assert.equal(preferLocal(1000, 2000), false, 'IndexedDB réécrit depuis')
+  assert.equal(preferLocal(null, 2000), false)
+  assert.equal(preferLocal(null, undefined), false, 'anciennes versions, sans heure : IndexedDB comme avant')
+  assert.equal(preferLocal(1000, undefined), true, 'IndexedDB sans heure (avant cette version) : la copie datée est plus récente')
+})

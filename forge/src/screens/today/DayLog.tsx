@@ -4,6 +4,7 @@ import { Icon } from '../../components/Icon.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { relativeDay } from '../../lib/date.ts'
+import { morningLabel } from '../../lib/body.ts'
 import { fmt, fmtKg } from '../../lib/format.ts'
 import type { DayLog, ISODate } from '../../lib/types.ts'
 
@@ -151,6 +152,7 @@ export function DayLogSheet({ date }: { date: ISODate }) {
  */
 export function DayLogCard({ date, morning = false }: { date: ISODate; morning?: boolean }) {
   const log = useStore((s) => s.daylogs[date])
+  const weighed = useStore((s) => s.weighins.some((w) => w.date === date))
   const addWater = useStore((s) => s.addWater)
   const filled = dayLogFilled(log)
   const v = (n: number | null) => fmt(n, 1)
@@ -170,7 +172,7 @@ export function DayLogCard({ date, morning = false }: { date: ISODate; morning?:
         </div>
         <div className="grow">
           <div className="card-title">Ressenti du jour</div>
-          <div className="faint small">{morning ? 'Pesée et nuit à noter' : filled === 6 ? 'Complet ✓' : `${filled}/6 rempli · pour ton coach`}</div>
+          <div className="faint small">{morning ? morningLabel(weighed, log?.sleepH != null) : filled === 6 ? 'Complet ✓' : `${filled}/6 rempli · pour ton coach`}</div>
         </div>
         <span className={`btn small ${filled === 6 && !morning ? 'soft' : ''}`}>{filled && !morning ? 'Modifier' : 'Remplir'}</span>
       </button>

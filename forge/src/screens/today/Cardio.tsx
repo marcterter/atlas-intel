@@ -5,9 +5,9 @@ import { SessionRecap } from '../training/SessionRecap.tsx'
 import { NoteEditor, WaitingNotesLine } from './AgentNotes.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
-import { CARDIO_TYPES, INTENSITY, dayCardio, lastCardio, weekCardioMinutes } from '../../lib/cardio.ts'
+import { CARDIO_TYPES, INTENSITY, cardioMinutes, dayCardio, lastCardio, weekCardioMinutes } from '../../lib/cardio.ts'
 import { fmt, fmtDuration } from '../../lib/format.ts'
-import { relativeDay, todayISO } from '../../lib/date.ts'
+import { cap, relativeDay, todayISO } from '../../lib/date.ts'
 import type { CardioEntry, CardioIntensity, ISODate } from '../../lib/types.ts'
 
 const DURATIONS = [15, 20, 30, 45, 60]
@@ -175,7 +175,14 @@ export function NoterCard({ date }: { date: ISODate }) {
       ))}
       {(week > 0 || coachNote) && (
         <div className="tiny faint" style={{ marginTop: 8 }}>
-          {[week > 0 ? `Cette semaine : ${fmtDuration(week * 60_000)}` : '', coachNote ? `Coach : ${coachNote}` : ''].filter(Boolean).join(' · ')}
+          {[
+            // Plusieurs cardios ce jour-là : leur total d'abord.
+            items.length > 1 ? `${cap(relativeDay(date))} : ${fmtDuration(cardioMinutes(items) * 60_000)}` : '',
+            week > 0 ? `Cette semaine : ${fmtDuration(week * 60_000)}` : '',
+            coachNote ? `Coach : ${coachNote}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </div>
       )}
       {date === today && <WaitingNotesLine />}

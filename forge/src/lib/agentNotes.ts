@@ -197,9 +197,10 @@ export function appendNote(cur: string | undefined, add: string): string {
 
 /**
  * Séance à laquelle rattacher un compte rendu : celle choisie si elle est bien de ce jour-là, sinon la
- * dernière du jour.
+ * dernière du jour. La copie du compte rendu d'une séance ne va qu'à sa séance (supprimée : à aucune).
  */
-export function sessionForNote(note: Pick<AgentNote, 'sessionId' | 'date'>, sessions: Session[]): Session | null {
+export function sessionForNote(note: Pick<AgentNote, 'sessionId' | 'date' | 'fromSessionNote'>, sessions: Session[]): Session | null {
+  if (note.fromSessionNote) return sessions.find((x) => x.id === note.sessionId) ?? null
   if (note.sessionId) {
     const s = sessions.find((x) => x.id === note.sessionId)
     if (s && s.date === note.date) return s
@@ -212,20 +213,69 @@ export function notesForSession(notes: AgentNote[], session: Session, sessions: 
   return notes.filter((n) => n.kind === 'seance' && sessionForNote(n, sessions)?.id === session.id).sort((a, b) => a.createdAt - b.createdAt)
 }
 
+/**
+ * « compte rendu à faire » : séance faite dans l'app ces 2 derniers jours (comme « Écrire le compte rendu »
+ * dans Détail), sans compte rendu écrit sur la séance ni dicté depuis Noter.
+ */
+export function debriefMissing(s: Session, notes: AgentNote[], sessions: Session[], today: ISODate): boolean {
+  if (s.imported || s.note?.trim() || s.date < addDays(today, -2)) return false
+  return !notesForSession(notes, s, sessions).some((n) => !n.fromSessionNote && n.text.trim())
+}
+
 export type DebriefMirrorOp = { op: 'add'; text: string } | { op: 'update'; id: string; text: string } | { op: 'delete'; id: string } | { op: 'none' }
 
 const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
 
+/** Retire de la note de séance chaque morceau (« a · b ») ajouté par appendNote, en partant de la fin. */
+function stripPieces(text: string, pieces: string[]): string {
+  let segs = text.split(' · ')
+  for (const p of pieces) {
+    const ps = p.split(' · ').map((x) => x.trim())
+    for (let i = segs.length - ps.length; i >= 0; i--) {
+      if (ps.every((x, k) => segs[i + k].trim() === x)) {
+        segs = [...segs.slice(0, i), ...segs.slice(i + ps.length)]
+        break
+      }
+    }
+  }
+  return segs.join(' · ').trim()
+}
+
+/**
+ * Ce que les réponses appliquées de l'agent de nuit (notes dictées, pas la copie) ont écrit dans la note de
+ * cette séance : sa note de séance et les notes d'exercices qu'il n'a pas pu ranger.
+ */
+function agentPieces(session: Session, notes: AgentNote[], vu: Record<string, 'applique' | 'ignore'>, results: Record<string, AgentNoteResult>, sessions: Session[]): string[] {
+  const out: string[] = []
+  for (const n of notes) {
+    const r = results[n.id]?.session
+    if (n.fromSessionNote || n.kind === 'repas' || vu[n.id] !== 'applique' || !r) continue
+    if (sessionForNote(n, sessions)?.id !== session.id) continue
+    for (const p of [r.note ?? '', ...r.exercises.map((e) => `${e.name} : ${e.note}`)]) if (p.trim()) out.push(p.trim())
+  }
+  return out
+}
+
 /**
  * Le compte rendu écrit sur la séance (Session.note) recopié pour l'agent de nuit, en une seule note
  * `fromSessionNote`. Rien pour une séance importée ou hors des 7 jours que l'agent regarde ; plus rien une
- * fois sa réponse appliquée ou ignorée (la suite reste dans la séance, que le bilan du lundi lit).
+ * fois sa réponse appliquée ou ignorée (la suite reste dans la séance, que le bilan du lundi lit). Ce que
+ * l'agent lui-même a écrit dans la séance (réponse à une note dictée) ne lui repart pas.
  */
-export function debriefMirrorOp(session: Session, notes: AgentNote[], vu: Record<string, 'applique' | 'ignore'>, today: ISODate): DebriefMirrorOp {
+export function debriefMirrorOp(
+  session: Session,
+  notes: AgentNote[],
+  vu: Record<string, 'applique' | 'ignore'>,
+  today: ISODate,
+  results: Record<string, AgentNoteResult> = {},
+  sessions: Session[] = [session],
+): DebriefMirrorOp {
   if (session.imported || session.date < addDays(today, -6)) return { op: 'none' }
   const mirror = notes.find((n) => n.fromSessionNote && n.sessionId === session.id)
   if (mirror && vu[mirror.id]) return { op: 'none' }
-  const text = (session.note ?? '').trim()
+  const note = (session.note ?? '').trim()
+  const pieces = note ? agentPieces(session, notes, vu, results, sessions) : []
+  const text = pieces.length ? stripPieces(note, pieces) : note
   if (!text) return mirror ? { op: 'delete', id: mirror.id } : { op: 'none' }
   if (!mirror) return { op: 'add', text }
   return squash(mirror.text) === squash(text) ? { op: 'none' } : { op: 'update', id: mirror.id, text }

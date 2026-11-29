@@ -15,7 +15,7 @@ import {
   tonnageEquivalent,
 } from '../../lib/training.ts'
 import { fmt, fmtDuration, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format.ts'
-import { isConfigured } from '../../lib/sync.ts'
+import { isConfigured, setEditingDebrief } from '../../lib/sync.ts'
 import { countForLabel } from '../../lib/makeup.ts'
 import type { CountFor } from '../../lib/types.ts'
 import { addDays, todayISO } from '../../lib/date.ts'
@@ -25,6 +25,8 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
   const sessions = useStore((s) => s.sessions)
   const custom = useStore((s) => s.customExercises)
   const syncOn = useStore((s) => isConfigured(s))
+  // Séance pas encore partie au sheet (pas un récap rouvert le lendemain, envoyé depuis longtemps).
+  const sending = useStore((s) => isConfigured(s) && !!s.dirty.sessions[sessionId])
   const updateSession = useStore((s) => s.updateSession)
   // Réponse de l'agent de nuit déjà tranchée sur la copie du compte rendu : plus rien ne lui repart.
   const mirrorVu = useStore((s) => {
@@ -32,8 +34,21 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
     return m ? s.agentNotesVu?.[m.id] : undefined
   })
   const session = sessions.find((s) => s.id === sessionId)
-  // Fermer, la croix, ou un changement d'onglet : le compte rendu part à l'agent de nuit.
-  useEffect(() => () => commitDebrief(sessionId), [sessionId])
+  // Fermer, la croix, ou un changement d'onglet : le compte rendu part à l'agent de nuit. Téléphone verrouillé
+  // sur le récap (le champ ne perd pas le focus, l'app peut être fermée par iOS) : aussi.
+  useEffect(() => {
+    // Pendant la saisie, la synchro ne recopie pas un compte rendu à moitié écrit.
+    setEditingDebrief(sessionId, true)
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') commitDebrief(sessionId)
+    }
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      setEditingDebrief(sessionId, false)
+      commitDebrief(sessionId)
+    }
+  }, [sessionId])
 
   const data = useMemo(() => {
     if (!session) return null
@@ -94,7 +109,7 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
           <span className="badge ok">
             <Icon name="check" size={13} stroke={3} /> {session.name}
           </span>
-          {syncOn && <span className="badge">Envoi vers le sheet…</span>}
+          {sending && <span className="badge">Envoi vers le sheet…</span>}
         </div>
         <h1 className="display" style={{ fontSize: 40, margin: '4px 0 0' }}>
           {headline.split(' ').map((w, i, arr) => (

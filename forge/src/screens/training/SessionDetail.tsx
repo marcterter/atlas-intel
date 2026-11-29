@@ -12,7 +12,7 @@ import { exerciseVolume, sessionDurationMs, sessionTonnage, sessionWorkSets, set
 import { fmtClock, fmtDuration, fmtTonnage } from '../../lib/format.ts'
 import { addDays, cap, formatLong, todayISO } from '../../lib/date.ts'
 import { noteStatus, notesForSession, type NoteStatus } from '../../lib/agentNotes.ts'
-import { commitDebrief } from './debrief.ts'
+import { editSessionDebrief } from './debrief.ts'
 
 /** Où en est le compte rendu chez l'agent de nuit. */
 const STATUS_LABEL: Record<NoteStatus, string> = {
@@ -87,15 +87,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
 
   // Le compte rendu de la séance : un seul champ (Session.note), écrit ou dicté au micro du clavier.
   const editDebrief = async () => {
-    const note = await promptText({
-      title: 'Compte rendu de la séance',
-      initial: session.note ?? '',
-      multiline: true,
-      placeholder: 'Sensations, douleurs, machine prise, RIR réel… Le micro du clavier marche pour dicter.',
-    })
-    if (note === undefined) return
-    updateSession(session.id, (s) => ({ ...s, note }))
-    commitDebrief(session.id)
+    await editSessionDebrief(session.id)
   }
 
   const editExerciseNote = async (uid: string, name: string, initial: string | undefined) => {
@@ -243,7 +235,15 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                     <div className="small" style={{ color: '#60a5fa', marginTop: 2 }}>Chez le coach : compte pour {findExercise(ex.replacedFrom, custom).name}</div>
                   )}
                 </div>
-                <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+                <span className="row" style={{ gap: 2, flex: 'none' }}>
+                  {!session.imported && !ex.note && (
+                    // À côté du chevron : la note s'ajoute sans rien ajouter en hauteur, même avec 4 séries.
+                    <span role="button" tabIndex={0} className="note-pen" aria-label={`Note · ${exo.name}`} {...noteTap(ex.uid, exo.name, ex.note)}>
+                      <Icon name="pencil" size={16} />
+                    </span>
+                  )}
+                  <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+                </span>
               </div>
               <div className="chips wrap" style={{ marginTop: 10 }}>
                 {ex.sets.map((st) => (
@@ -252,11 +252,6 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                     {setLabel(st, exo.kind)}
                   </span>
                 ))}
-                {!session.imported && !ex.note && (
-                  <span role="button" tabIndex={0} className="chip small faint" style={{ color: 'var(--text-3)' }} aria-label={`Note · ${exo.name}`} {...noteTap(ex.uid, exo.name, ex.note)}>
-                    <Icon name="pencil" size={12} /> Note
-                  </span>
-                )}
               </div>
               {ex.note &&
                 (session.imported ? (

@@ -22,6 +22,7 @@ import { dayTotals } from '../../lib/nutrition.ts'
 import { morningPending, weekAverage } from '../../lib/body.ts'
 import { sessionDurationMs, sessionTonnage, sessionWorkSets } from '../../lib/training.ts'
 import { fmt, fmtDuration, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format.ts'
+import { debriefMissing } from '../../lib/agentNotes.ts'
 
 export async function editWeight(date: string) {
   const s = useStore.getState()
@@ -106,6 +107,7 @@ export function TodayScreen() {
   const sessions = useStore((s) => s.sessions)
   const routines = useStore((s) => s.routines)
   const custom = useStore((s) => s.customExercises)
+  const agentNotes = useStore((s) => s.agentNotes)
   const active = useStore((s) => s.active)
   const t = useStore((s) => dayTargets(s, date))
   const dayLabel = useDayLabel(date, true)
@@ -254,7 +256,7 @@ export function TodayScreen() {
                 <div className="title">{s.name}</div>
                 <div className="meta">
                   {fmtDuration(sessionDurationMs(s))} · {sessionWorkSets(s)} séries · {fmtTonnage(sessionTonnage(s, custom))}
-                  {!s.note?.trim() && !s.imported && <span className="accent"> · compte rendu à faire</span>}
+                  {debriefMissing(s, agentNotes ?? [], sessions, today) && <span className="accent"> · compte rendu à faire</span>}
                 </div>
               </div>
               <span className="badge ok">

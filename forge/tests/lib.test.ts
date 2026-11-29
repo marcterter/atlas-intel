@@ -38,6 +38,7 @@ test('dates : semaine du lundi au dimanche, numéro ISO', () => {
   assert.equal(diffDays('2026-11-01', '2026-11-22'), 21)
   assert.equal(isoWeek('2026-11-22'), 47)
   assert.equal(isoWeek('2027-01-01'), 53)
+  assert.equal(relativeDay('2026-11-22', '2026-11-22'), 'Aujourd’hui', 'apostrophe typographique, comme le reste de l’app')
   assert.equal(relativeDay('2026-11-21', '2026-11-22'), 'Hier')
   assert.equal(relativeDay('2026-11-17', '2026-11-22'), 'Il y a 5 jours')
 })

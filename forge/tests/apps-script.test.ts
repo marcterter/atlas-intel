@@ -495,6 +495,7 @@ test('Coach : date hors du suivi journalier signalée sans rien écrire', () => 
   assert.equal(r.ok, true)
   assert.equal(r.coach.ok, false)
   assert.match(r.coach.message, /2027-03-01/)
+  assert.deepEqual(r.coach.missing, { days: ['2027-03-01'], sessions: [] }, 'l’app renverra ce jour')
   assert.equal(suivi.writes.length, 0)
 })
 
@@ -817,6 +818,7 @@ test('Coach : semaine pas encore créée par le coach → signalée, la semaine 
   const r = post({ action: 'push', sessions: [upperA('2026-11-30')] }) // lundi 30 nov. = semaine 9
   assert.equal(r.coach.ok, false)
   assert.match(r.coach.message, /Semaine 9 absente/)
+  assert.deepEqual(r.coach.missing.sessions, [upperA('2026-11-30').id], 'l’app renverra cette séance')
   assert.equal(entr.writes.length, 0)
 })
 

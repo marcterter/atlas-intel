@@ -36,9 +36,11 @@ export function AgentMacros({ c, compact = false }: { c: AiAdvice; compact?: boo
     const { undo } = decide(c.semaine, 'applique')
     ui.undo(`Objectifs mis à jour · ${proposalSummary(m)}`, undo)
   }
+  const keep = () => ui.undo('Tu gardes tes macros', decide(c.semaine, 'garde').undo)
+  const done = state === 'applique' || state === 'garde' || current
   return (
     <div className={`agent-macros ${state ?? ''}`}>
-      {!compact && <div className="section-label">Macros proposées</div>}
+      {!compact && <div className="section-label">{done ? 'Macros proposées' : 'Macros à valider'}</div>}
       <div className={compact ? '' : 'card tight'}>
         {!(state === 'applique' || current) && (
           <div className={`stack ${compact ? 'review-next' : ''}`} style={{ gap: 6 }}>
@@ -69,7 +71,7 @@ export function AgentMacros({ c, compact = false }: { c: AiAdvice; compact?: boo
             </>
           ) : (
             <>
-              <button className="btn soft grow" onClick={() => decide(c.semaine, 'garde')}>
+              <button className="btn soft grow" onClick={keep}>
                 Garder mes macros
               </button>
               <button className="btn grow" onClick={apply}>
@@ -105,7 +107,7 @@ function ProgramProposals({ c }: { c: AiAdvice }) {
   }
   return (
     <div>
-      <div className="section-label">Programme proposé</div>
+      <div className="section-label">{pending.length ? 'Programme à valider' : 'Programme proposé'}</div>
       <div className="stack" style={{ gap: 8 }}>
         {c.programme.map((ch) => {
           const state = vu?.[`${c.semaine}#${changeKey(ch)}`]
@@ -173,7 +175,6 @@ export function ConseilsSheet() {
           </div>
           {decideFirst ? (
             <>
-              <div className="section-label">À valider</div>
               <AgentMacros c={c} />
               <ProgramProposals c={c} />
               <Markdown text={c.texte} />
@@ -218,6 +219,13 @@ export function usePhotosDue(): boolean {
   const recent = useStore((s) => s.checkins.some((c) => c.date >= addDays(todayISO(), -3) && (Object.keys(c.photos).length > 0 || !!c.myair)))
   const day = new Date().getDay()
   return want && !recent && [5, 6, 0].includes(day)
+}
+
+/** Pour la ligne de « À valider » (390 px) : court, ce qui attend et l'appel à agir restent visibles. */
+export function pendingShort(macros: boolean, changes: number): string {
+  const prog = `${changes} changement${changes > 1 ? 's' : ''}`
+  if (macros && changes) return `Macros + ${prog} à valider`
+  return macros ? 'Macros à valider' : `${prog} de programme à valider`
 }
 
 export function pendingLabel(macros: boolean, changes: number): string {

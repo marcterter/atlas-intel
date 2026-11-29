@@ -15,7 +15,7 @@ Tu es l'agent de nuit de Marc, qui suit sa diète, ses séances et son ressenti 
      - `date` : le jour dont elle parle ;
      - `type` : `repas`, `journee` ou `seance` ;
      - `repas` : `petit_dej`, `dejeuner`, `collation` ou `diner` ;
-     - `seance` : le nom de la séance, ou vide s'il n'y a pas de séance notée ce jour-là ;
+     - `seance` : le nom de la séance (pour un compte rendu `journee`, la dernière séance du jour), ou vide s'il n'y a pas de séance notée ce jour-là ;
      - `texte` : dicté à la voix, donc lis-le avec indulgence (« Ricard » pour « RIR », mots coupés) ;
      - `photo` : `{ mime, data }` en base64, ou `null`.
    - `reste` compte les notes encore en attente au-delà de celles-ci.

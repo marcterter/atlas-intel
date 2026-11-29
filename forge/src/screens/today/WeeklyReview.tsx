@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { Icon } from '../../components/Icon.tsx'
 import { Markdown } from '../../components/Markdown.tsx'
 import { Sheet, menuDialog } from '../../components/ui.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets } from '../../store/selectors.ts'
 import { ui } from '../../store/ui.ts'
-import { capSection, mondayRows, weekReview } from '../../lib/review.ts'
+import { capSection, conseilsInBilan, weekReview } from '../../lib/review.ts'
 import { GOALS } from '../../lib/nutrition.ts'
 import { dayNum, formatShort, todayISO } from '../../lib/date.ts'
 import { fmt } from '../../lib/format.ts'
@@ -43,15 +43,19 @@ export function BilanSheet() {
   const targets = useStore((s) => s.targets)
   const decide = useStore((s) => s.decideReview)
   const updateProfile = useStore((s) => s.updateProfile)
-  const { review, agent, due } = useReviewState()
+  const { review, agent } = useReviewState()
   const decided = useStore((s) => s.reviews[review.monday])
   const cs = useConseilsState()
-  const rows = mondayRows({ reviewDue: due, reviewFrom: review.from, conseils: cs.c, conseilsRead: cs.read, conseilsToDecide: cs.toDecide, today: todayISO() })
-  // Fixé à l'ouverture : lire les conseils ici les marque vus, ils ne doivent pas disparaître pour autant.
-  const [merged] = useState(rows.merged)
+  // D'après les données, pas d'après « lu » : les ouvrir ici les marque vus, ils restent là pour la suite.
+  const merged = conseilsInBilan(cs.c, review.from, todayISO())
   useEffect(() => {
-    if (merged) useStore.getState().markConseilsSeen()
-  }, [merged])
+    if (merged && useStore.getState().conseilsVus !== cs.c?.semaine) useStore.getState().markConseilsSeen()
+  }, [merged, cs.c?.semaine])
+  // Garder, OK ou Appliquer : « Annuler » juste après, comme pour les macros de l'agent.
+  const decideWith = (text: string, decision: 'applied' | 'kept' | 'seen', next?: Targets | null) => {
+    const { undo } = decide(review.monday, { decision, ...info }, next)
+    ui.undo(text, undo)
+  }
 
   const info = { deltaKcal: review.deltaKcal, avg: review.avg, deltaKg: review.deltaKg }
   const changeGoal = async () => {
@@ -105,21 +109,15 @@ export function BilanSheet() {
               <div className="row" style={{ marginTop: 12 }}>
                 {review.kind === 'ajuste' && review.next ? (
                   <>
-                    <button className="btn soft grow" onClick={() => decide(review.monday, { decision: 'kept', ...info })}>
+                    <button className="btn soft grow" onClick={() => decideWith('Tu gardes tes macros', 'kept')}>
                       Garder mes macros
                     </button>
-                    <button
-                      className="btn grow"
-                      onClick={() => {
-                        decide(review.monday, { decision: 'applied', ...info }, review.next)
-                        ui.toast(`Objectifs mis à jour : ${kcalPair(review.next as Targets)}`, 'ok')
-                      }}
-                    >
+                    <button className="btn grow" onClick={() => decideWith(`Objectifs mis à jour : ${kcalPair(review.next as Targets)}`, 'applied', review.next)}>
                       Appliquer
                     </button>
                   </>
                 ) : (
-                  <button className="btn soft block" onClick={() => decide(review.monday, { decision: 'seen', ...info })}>
+                  <button className="btn soft block" onClick={() => decideWith('Bilan vu', 'seen')}>
                     OK
                   </button>
                 )}

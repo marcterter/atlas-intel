@@ -114,6 +114,23 @@ export function macrosLookIncomplete(n: Nutrients): boolean {
   return Math.abs(gap) > Math.max(30, n.kcal * 0.25)
 }
 
+/** Bière, vin, apéro… : une part de leurs kcal vient de l'alcool (7 kcal/g), que P/G/L ne comptent pas. */
+const ALCOHOL = /\b(bieres?|vins?|apero|cocktails?|spritz|whisky|rhum|vodka|pastis|ricard|alcool|champagne|cidre|mojito|sangria)\b/i
+
+export function isAlcohol(name: string): boolean {
+  return ALCOHOL.test(name.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
+}
+
+/** Marqué ⚠ « macros à vérifier » : ses macros n'expliquent pas ses kcal, sauf une boisson alcoolisée (rien à corriger). */
+export function entryNeedsCheck(e: { name: string; n: Nutrients }): boolean {
+  return macrosLookIncomplete(e.n) && !isAlcohol(e.name)
+}
+
+/** Kcal du jour que les macros n'expliquent pas, sans celles de l'alcool. */
+export function unexplainedDayKcal(entries: { name: string; n: Nutrients }[]): number {
+  return entries.reduce((s, e) => s + (isAlcohol(e.name) ? 0 : unexplainedKcal(e.n)), 0)
+}
+
 /**
  * Calories et macros liées : changer une macro recalcule les kcal ; changer les kcal ajuste les glucides,
  * protéines et lipides gardés (on les fixe en g/kg, les glucides complètent).
@@ -153,6 +170,15 @@ export function rescale(n: Nutrients, from: number, to: number): Nutrients {
 /** Kcal qui suivent des macros corrigées : celles de départ + 4/4/9 × l'écart. L'écart d'étiquette (le ⚠) reste le même. */
 export function followKcal(base: Nutrients, m: Pick<Nutrients, 'protein' | 'carbs' | 'fat'>): number {
   return Math.max(0, base.kcal + (m.protein - base.protein) * 4 + (m.carbs - base.carbs) * 4 + (m.fat - base.fat) * 9)
+}
+
+/**
+ * Kcal d'une ligne corrigée (Modifier). Ses macros de départ expliquaient ses kcal : elles suivent l'écart
+ * (followKcal, l'écart d'étiquette reste). Sinon (ajout rapide en kcal seules, estimation à une macro près),
+ * les macros saisies comblent ce qui manquait : jamais moins que les kcal de départ ni que 4/4/9.
+ */
+export function quickKcal(base: Nutrients, m: Pick<Nutrients, 'protein' | 'carbs' | 'fat'>, consistent: boolean): number {
+  return consistent ? followKcal(base, m) : Math.max(base.kcal, kcalFromMacros(m))
 }
 
 /**

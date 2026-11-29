@@ -89,6 +89,17 @@ function ProgressTab() {
 
   return (
     <>
+      {/* Les séances passées, d'un geste, avant les graphiques. */}
+      <div className="card flush list">
+        <button className="list-item" onClick={() => ui.push(<SessionHistorySheet />)}>
+          <span className="icon-tile" style={{ width: 30, height: 30, borderRadius: 9 }}>
+            <Icon name="list" size={18} />
+          </span>
+          <span className="title accent grow">Toutes mes séances ({sessions.length})</span>
+          <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+        </button>
+      </div>
+
       <div className="card">
         <div className="card-head">
           <div className="icon-tile">
@@ -128,16 +139,6 @@ function ProgressTab() {
         </div>
       ))}
 
-      {/* L'historique complet, avec le filtre par séance du programme, est dans Séance. */}
-      <div className="card flush list">
-        <button className="list-item" onClick={() => ui.push(<SessionHistorySheet />)}>
-          <span className="icon-tile" style={{ width: 30, height: 30, borderRadius: 9 }}>
-            <Icon name="list" size={18} />
-          </span>
-          <span className="title accent grow">Toutes mes séances ({sessions.length})</span>
-          <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
-        </button>
-      </div>
     </>
   )
 }

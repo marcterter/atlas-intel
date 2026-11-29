@@ -241,6 +241,14 @@ export function nextSetAfter(s: Session, fromUid: string | null): { ex: SessionE
   return null
 }
 
+/**
+ * Dernière série prévue d'une séance du programme validée : plus de chrono de repos. Une séance libre se
+ * construit exercice après exercice : le repos reste, comme après une série ajoutée en plus.
+ */
+export function planDoneAfter(s: Session, fromUid: string | null): boolean {
+  return !!s.routineId && nextSetAfter(s, fromUid) === null
+}
+
 export interface NextSetHint {
   name: string
   /** « série 3 », « échauffement »… */

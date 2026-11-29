@@ -88,10 +88,12 @@ export function Toasts() {
 
 export function DialogHost() {
   const dialog = useUI((s) => s.dialog)
+  const locked = useUI((s) => s.dialogLocked)
   const close = useUI((s) => s.closeDialog)
   if (!dialog) return null
   return (
-    <div className="modal-backdrop" onClick={close}>
+    // Un texte en cours de saisie (note dictée, compte rendu) ne se perd pas d'un pouce qui touche le fond.
+    <div className="modal-backdrop" onClick={locked ? undefined : close}>
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog">
         {dialog}
       </div>
@@ -204,7 +206,7 @@ function NumberPrompt({
       <div className="input-suffix">
         <input
           ref={ref}
-          className="input num"
+          className="input num num-prompt"
           style={{ fontSize: 22, height: 56, fontWeight: 700 }}
           inputMode={decimal ? 'decimal' : 'numeric'}
           value={raw}
@@ -445,7 +447,8 @@ function TextPrompt({ title, initial, placeholder, multiline, onDone }: { title:
     >
       <h3>{title}</h3>
       {multiline ? (
-        <textarea className="input" value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} autoFocus />
+        // Assez haut pour relire un compte rendu dicté sans faire défiler une petite boîte.
+        <textarea className="input note-dictate" rows={6} style={{ maxHeight: '40vh' }} value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} autoFocus />
       ) : (
         <input className="input" value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} autoFocus />
       )}
@@ -475,6 +478,7 @@ export function promptText(opts: { title: string; initial?: string; placeholder?
           resolve(v)
         }}
       />,
+      { locked: true },
     )
   })
 }

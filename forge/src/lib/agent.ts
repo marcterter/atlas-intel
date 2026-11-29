@@ -120,8 +120,11 @@ const NOTE_MAX = 300
 const FRESH_MAX: Record<NoteKind, number> = { dicte: 1500, seance: 1500, exercice: 500, jour: 400, bilan: 600, repas: 200 }
 /** Semaines d'avant : le fil, en bref (assez pour voir ce qui revient). */
 const OLD_MAX = 160
-/** Mesuré en JSON : le contexte tient dans une seule cellule du sheet (50 000 caractères au plus). */
-const NOTES_BUDGET = 24000
+/**
+ * Mesuré en JSON : le contexte tient dans une seule cellule du sheet (50 000 caractères au plus), et l'envoi
+ * en quittant l'app sous 60 000 (mesuré à 42-44 000 pour une semaine très remplie).
+ */
+const NOTES_BUDGET = 32000
 /** Au-delà de 50 000 caractères, la cellule refuse le contexte et toute la synchro échoue : on garde de la marge. */
 const CONTEXTE_MAX = 45000
 
@@ -201,21 +204,29 @@ export function recentNotes(
   }
   // Du plus récent au plus ancien (tri stable : dans une journée, les séances gardent leur ordre).
   all.sort((a, b) => b.note.date.localeCompare(a.note.date))
-  const out: AgentNote[] = []
+  const picked = new Map<number, AgentNote>()
   let size = 0
-  // 1. La semaine analysée (et les jours d'après), presque en entier ; 2. les semaines d'avant, en bref et sans
-  // les légendes de repas. Une note qui ne tient plus est sautée : les suivantes, plus courtes, passent encore.
-  for (const recent of [true, false]) {
-    for (const { kind, note } of all) {
-      if (note.date >= fresh !== recent || (!recent && kind === 'repas')) continue
-      const n = { ...note, texte: clip(note.texte, recent ? FRESH_MAX[kind] : OLD_MAX) }
-      const cost = JSON.stringify(n).length + 1
-      if (size + cost > NOTES_BUDGET) continue
-      size += cost
-      out.push(n)
-    }
+  // Une note qui ne tient plus est sautée : les suivantes, plus courtes, passent encore.
+  const take = (i: number, n: AgentNote) => {
+    const cost = JSON.stringify(n).length + 1
+    if (size + cost > NOTES_BUDGET) return
+    size += cost
+    picked.set(i, n)
   }
-  return out
+  // 1. La semaine analysée (et les jours d'après), presque en entier.
+  all.forEach(({ kind, note }, i) => {
+    if (note.date >= fresh) take(i, { ...note, texte: clip(note.texte, FRESH_MAX[kind]) })
+  })
+  // 2. Ce qui n'a pas tenu de cette semaine-là, en bref (le compte rendu du lundi d'une semaine chargée…).
+  all.forEach(({ note }, i) => {
+    if (note.date >= fresh && !picked.has(i)) take(i, { ...note, texte: clip(note.texte, OLD_MAX) })
+  })
+  // 3. Les semaines d'avant, en bref et sans les légendes de repas.
+  all.forEach(({ kind, note }, i) => {
+    if (note.date < fresh && kind !== 'repas') take(i, { ...note, texte: clip(note.texte, OLD_MAX) })
+  })
+  // Toujours du plus récent au plus ancien : la semaine analysée d'abord.
+  return all.flatMap((_, i) => picked.get(i) ?? [])
 }
 
 const REVIEW_STATE: Record<ReviewDecision['decision'], string> = { applied: 'appliquées', kept: 'gardé les siennes', seen: 'vu (rien à changer)' }

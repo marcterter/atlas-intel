@@ -328,3 +328,84 @@ test('store : jour avec séance, case « séance » décochée : la note du jour
   assert.equal(s.sessions[0].exercises[0].note, undefined)
   assert.equal(s.agentNotesVu![id], 'applique')
 })
+
+test('séance supprimée : sa copie du compte rendu part avec elle (et du sheet) ; la réponse ne va jamais à une autre séance', async () => {
+  const { debriefMissing } = await import('../src/lib/agentNotes.ts')
+  const today = todayISO()
+  const dup = { ...session('dup', today, 9), name: 'Upper A (doublon)', note: 'Épaule qui tire' }
+  const real = { ...session('real', today, 18), note: '' }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [dup, real], sync: { ...defaultData().sync, scriptVersion: 13 } })
+  const dictated = useStore.getState().addAgentNote({ date: today, kind: 'seance', sessionId: 'dup', text: 'Dicté sur le doublon' })
+  assert.equal(useStore.getState().mirrorSessionDebrief('dup'), true)
+  const mirror = useStore.getState().agentNotes!.find((n) => n.fromSessionNote)!
+  useStore.getState().markAgentNoteSent(mirror.id, noteKey(mirror))
+  useStore.getState().deleteSession('dup')
+  const st = useStore.getState()
+  assert.ok(!st.agentNotes!.some((n) => n.fromSessionNote), 'la copie est retirée')
+  assert.ok(st.agentNotesDel!.includes(mirror.id), 'et du sheet')
+  assert.ok(st.agentNotes!.some((n) => n.id === dictated), 'la note dictée reste')
+  // La copie ne se rattache qu'à sa séance : supprimée, à aucune (pas de repli sur une autre séance du jour).
+  assert.equal(sessionForNote({ ...mirror }, st.sessions), null)
+  assert.equal(sessionForNote({ ...mirror, sessionId: 'real' }, st.sessions)?.id, 'real')
+
+  // « compte rendu à faire » : ni compte rendu écrit, ni dicté depuis Noter ; seulement les 2 derniers jours.
+  const sessions = [real]
+  assert.equal(debriefMissing(real, [], sessions, today), true)
+  assert.equal(debriefMissing(real, [{ id: 'd', date: today, kind: 'seance', sessionId: 'real', text: 'Dicté', createdAt: 1 }], sessions, today), false)
+  assert.equal(debriefMissing({ ...real, note: 'Écrit' }, [], sessions, today), false)
+  assert.equal(debriefMissing({ ...real, date: '2020-01-01' }, [], sessions, today), false, 'séance trop ancienne')
+  assert.equal(debriefMissing({ ...real, imported: true }, [], sessions, today), false)
+})
+
+test('note supprimée pendant son envoi (script v13) : retirée du sheet quand même', () => {
+  useStore.setState({ ...defaultData(), sync: { ...defaultData().sync, scriptVersion: 13 } })
+  const id = useStore.getState().addAgentNote({ date: todayISO(), kind: 'journee', text: 'Mal au dos, à revoir avec le coach' })
+  useStore.getState().deleteAgentNote(id)
+  assert.deepEqual(useStore.getState().agentNotesDel, [id], 'note_put en vol : note_del suit')
+  // Script plus ancien : rien n'est parti au sheet.
+  useStore.setState({ ...defaultData(), sync: { ...defaultData().sync, scriptVersion: 12 } })
+  const id2 = useStore.getState().addAgentNote({ date: todayISO(), kind: 'journee', text: 'x' })
+  useStore.getState().deleteAgentNote(id2)
+  assert.deepEqual(useStore.getState().agentNotesDel, [])
+})
+
+test('réponse de l’agent écrite dans la séance : elle ne repart pas à l’agent comme un nouveau compte rendu', () => {
+  const today = todayISO()
+  const s0 = { ...session('s1', today), note: '' }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [s0] })
+  // Compte rendu dicté depuis Noter, réponse appliquée : la séance reçoit la note de l'agent.
+  const id = useStore.getState().addAgentNote({ date: today, kind: 'seance', sessionId: 's1', text: 'Genou sans douleur, charge à monter au leg' })
+  useStore.getState().markAgentNoteSent(id, noteKey(useStore.getState().agentNotes![0]))
+  const r = parseNoteResult(id, '2026-12-01T03:00:00Z', { seance: { note: 'Séance solide · genou sans douleur', exercices: [{ nom: 'Inconnu', note: 'charge à monter' }] } })!
+  useStore.getState().setAgentResults([r])
+  useStore.getState().decideAgentNote(id, 'applique')
+  assert.equal(useStore.getState().sessions[0].note, 'Séance solide · genou sans douleur · Inconnu : charge à monter')
+  assert.equal(useStore.getState().mirrorSessionDebrief('s1'), false, 'le texte de l’agent ne lui repart pas')
+  assert.equal(useStore.getState().mirrorRecentDebriefs(), false)
+  assert.ok(!useStore.getState().agentNotes!.some((n) => n.fromSessionNote))
+  // Marc écrit ensuite son propre compte rendu : seul son texte part.
+  useStore.getState().updateSession('s1', (x) => ({ ...x, note: `${x.note} · Coude qui tire au curl` }))
+  assert.equal(useStore.getState().mirrorSessionDebrief('s1'), true)
+  assert.equal(useStore.getState().agentNotes!.find((n) => n.fromSessionNote)?.text, 'Coude qui tire au curl')
+  // Avec une copie déjà partie : la réponse d'un compte rendu de la journée ajoutée à la séance ne la fait pas repartir.
+  const s2 = { ...session('s2', today), note: 'Bonne séance' }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [s2] })
+  useStore.getState().mirrorSessionDebrief('s2')
+  const m = useStore.getState().agentNotes![0]
+  useStore.getState().markAgentNoteSent(m.id, noteKey(m))
+  const j = useStore.getState().addAgentNote({ date: today, kind: 'journee', text: 'Épaule au rowing' })
+  useStore.getState().markAgentNoteSent(j, noteKey(useStore.getState().agentNotes!.find((n) => n.id === j)!))
+  useStore.getState().setAgentResults([parseNoteResult(j, '', { seance: { note: 'Épaule qui tire au rowing' } })!])
+  useStore.getState().decideAgentNote(j, 'applique')
+  assert.equal(useStore.getState().sessions[0].note, 'Bonne séance · Épaule qui tire au rowing')
+  assert.equal(useStore.getState().mirrorSessionDebrief('s2'), false, 'la copie reste celle déjà envoyée')
+})
+
+test('rattrapage : un compte rendu de la semaine sans copie (récap quitté app fermée) est recopié ; la suite ne bouge plus', () => {
+  const today = todayISO()
+  const s = [{ ...session('a', today), note: 'Écrit puis téléphone verrouillé' }, { ...session('b', today, 9), note: '' }, { ...session('old', '2020-01-01'), note: 'Trop vieux' }]
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: s })
+  assert.equal(useStore.getState().mirrorRecentDebriefs(), true)
+  assert.deepEqual(useStore.getState().agentNotes!.map((n) => [n.sessionId, n.text]), [['a', 'Écrit puis téléphone verrouillé']])
+  assert.equal(useStore.getState().mirrorRecentDebriefs(), false, 'déjà fait')
+})

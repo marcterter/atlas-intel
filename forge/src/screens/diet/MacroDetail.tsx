@@ -7,8 +7,8 @@ import { openAddFood } from './DietScreen.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets } from '../../store/selectors.ts'
 import { ui } from '../../store/ui.ts'
-import { MACRO_META, MEALS, entriesOn, macrosLookIncomplete, type MacroKey } from '../../lib/nutrition.ts'
-import { fmtMacro, rankByMacro, type RankRow, type RankScope } from '../../lib/macroRank.ts'
+import { MACRO_META, MEALS, entriesOn, entryNeedsCheck, type MacroKey } from '../../lib/nutrition.ts'
+import { fmtMacro, rankByMacro, roundedLeft, type RankRow, type RankScope } from '../../lib/macroRank.ts'
 import { relativeDay } from '../../lib/date.ts'
 import { fmt } from '../../lib/format.ts'
 import type { FoodEntry, ISODate, MealId } from '../../lib/types.ts'
@@ -42,16 +42,18 @@ function MacroDetail({ date, macro: initialMacro, scope: initialScope }: { date:
     if (scope !== 'day') return `${v(r.total)} sur ce repas${dayTotal > 0 ? ` · ${pct(r.total / dayTotal)} de ta journée` : ''}`
     const top3 = r.rows.length >= 4 ? ` · les 3 premiers : ${pct(r.rows.slice(0, 3).reduce((s, x) => s + x.share, 0))}` : ''
     if (goal <= 0) return `${v(r.total)}${top3}`
-    const left = goal - r.total
+    // À l'unité, comme la Diète et Aujourd'hui ; les lignes gardent leur décimale.
+    const g = roundedLeft(r.total, goal)
+    const u = (n: number) => `${fmt(n)} ${meta.unit}`
     return (
       <>
-        {fmtMacro(r.total, macro, false)} / {v(goal)} ·{' '}
-        {meta.atLeast && left <= 0 ? (
+        {fmt(g.total)} / {u(g.goal)} ·{' '}
+        {meta.atLeast && g.left <= 0 ? (
           <span className="ok">objectif atteint ✓</span>
-        ) : left >= 0 ? (
-          `reste ${v(left)}`
+        ) : g.left >= 0 ? (
+          `reste ${u(g.left)}`
         ) : (
-          <span style={{ color: 'var(--danger)' }}>+{v(-left)}</span>
+          <span style={{ color: 'var(--danger)' }}>+{u(-g.left)}</span>
         )}
         {top3}
       </>
@@ -61,9 +63,11 @@ function MacroDetail({ date, macro: initialMacro, scope: initialScope }: { date:
   const rowMeta = (row: RankRow, list: FoodEntry[]) => {
     const parts: string[] = []
     if (scope === 'day') parts.push(row.meals.map((m) => SHORT[m]).join(' + '))
-    // L'estimation de l'agent porte « estimé par l'agent » en portion : « estimé » suffit.
-    if (row.grams > 0) parts.push(`${fmt(row.grams)} g`)
-    else if (row.kind !== 'agent') parts.push(row.portionLabel ?? 'ajout rapide')
+    // Comme dans la Diète : la portion (« 3 pancakes ») d'abord, sinon les grammes. L'estimation de l'agent porte
+    // « estimé par l'agent » en portion : « estimé » suffit.
+    if (row.portionLabel && row.kind !== 'agent') parts.push(row.portionLabel)
+    else if (row.grams > 0) parts.push(`${fmt(row.grams)} g`)
+    else if (row.kind !== 'agent') parts.push('ajout rapide')
     if (row.kind === 'recipe') parts.push('recette')
     if (row.entryIds.length > 1) parts.push(`${row.entryIds.length} prises`)
     return (
@@ -75,7 +79,7 @@ function MacroDetail({ date, macro: initialMacro, scope: initialScope }: { date:
             <span style={{ color: 'var(--warn)' }}>estimé</span>
           </>
         )}
-        {list.some((e) => macrosLookIncomplete(e.n)) && ' · ⚠'}
+        {list.some(entryNeedsCheck) && ' · ⚠'}
       </>
     )
   }
@@ -84,7 +88,7 @@ function MacroDetail({ date, macro: initialMacro, scope: initialScope }: { date:
   const first = r.rows[0]?.value ?? 0
 
   return (
-    <Sheet title={`${meta.label} · ${relativeDay(date).toLowerCase().replace("'", '’')}`}>
+    <Sheet title={`${meta.label} · ${relativeDay(date).toLowerCase()}`}>
       <div className="stack macro-detail">
         <Segmented
           value={macro}

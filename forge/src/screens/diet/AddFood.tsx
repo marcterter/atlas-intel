@@ -162,7 +162,7 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
                 <b className="num">{fmt(sumNutrients(again.map((e) => e.n)).kcal)} kcal</b>
               </button>
             )}
-            <div className="grid-2">
+            <div className="grid-2 addfood-grid">
               <button className="btn soft small" onClick={() => ui.push(<QuickAdd date={date} meal={meal} />)}>
                 <Icon name="bolt" size={18} /> Ajout rapide
               </button>

@@ -59,7 +59,17 @@ export function MacroBars({ n, t, fiberGoal, onRow, onFiberGoal }: { n: Nutrient
                 <b>{r.label}</b>{' '}
                 <span className="faint num">
                   {fmt(r.v)}
-                  {r.goal > 0 ? ` / ${fmt(r.goal)}` : ''} g
+                  {r.goal > 0 && r.key === 'fiber' && onFiberGoal ? (
+                    // Objectif fibres déjà fixé : le changer reste à un geste (la ligne, elle, ouvre le détail).
+                    <>
+                      {' / '}
+                      <span className="link-btn fiber-goal" aria-label="Objectif fibres" {...tapProps(onFiberGoal)}>
+                        {fmt(r.goal)} g
+                      </span>
+                    </>
+                  ) : (
+                    <>{r.goal > 0 ? ` / ${fmt(r.goal)}` : ''} g</>
+                  )}
                 </span>
                 {onRow && <Icon name="chevron-right" size={12} className="macro-edit" />}
               </span>

@@ -2,12 +2,12 @@ import type { ReactNode } from 'react'
 import { Icon } from '../../components/Icon.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
-import { mondayRows } from '../../lib/review.ts'
+import { conseilsInBilan, mondayRows } from '../../lib/review.ts'
 import { formatShort, todayISO } from '../../lib/date.ts'
 import { fmt } from '../../lib/format.ts'
 import { CheckInEditor } from '../progress/Bilan.tsx'
 import { BilanSheet, agentTitle, useReviewState } from './WeeklyReview.tsx'
-import { ConseilsSheet, pendingLabel, useConseilsState, usePhotosDue } from './Conseils.tsx'
+import { ConseilsSheet, pendingShort, useConseilsState, usePhotosDue } from './Conseils.tsx'
 import { NightAnswersSheet, useNightAnswers } from './AgentNotes.tsx'
 
 function Row({ icon, tile, title, sub, onOpen, action }: { icon: string; tile?: string; title: string; sub: string; onOpen: () => void; action?: ReactNode }) {
@@ -19,7 +19,8 @@ function Row({ icon, tile, title, sub, onOpen, action }: { icon: string; tile?: 
         </span>
         <span className="grow">
           <span className="bold">{title}</span>
-          <span className="faint small ellipsis">{sub}</span>
+          {/* À côté de « OK », la place manque : sur deux lignes plutôt que coupé. */}
+          <span className={`faint small ${action ? 'ellipsis-2' : 'ellipsis'}`}>{sub}</span>
         </span>
         <Icon name="chevron-right" size={18} />
       </button>
@@ -37,7 +38,6 @@ export function TodayInbox() {
   const targets = useStore((s) => s.targets)
   const results = useStore((s) => s.agentResults ?? {})
   const decideReview = useStore((s) => s.decideReview)
-  const markSeen = useStore((s) => s.markConseilsSeen)
   const { review, agent, due } = useReviewState()
   const cs = useConseilsState()
   const answers = useNightAnswers()
@@ -47,18 +47,19 @@ export function TodayInbox() {
 
   const list: ReactNode[] = []
   if (rows.bilan) {
-    // Rien à trancher (dans la cible, pas assez de pesées…) : « OK » suffit, sans ouvrir le bilan.
+    // Rien à trancher (dans la cible, pas assez de pesées…) : « OK » suffit, sans ouvrir le bilan. Les conseils
+    // pas encore lus reviennent alors sur leur propre ligne.
     const seenOnly = !agent && !(review.kind === 'ajuste' && review.next)
     const ok = () => {
-      decideReview(review.monday, { decision: 'seen', deltaKcal: review.deltaKcal, avg: review.avg, deltaKg: review.deltaKg })
-      if (rows.merged && !cs.toDecide) markSeen()
+      const { undo } = decideReview(review.monday, { decision: 'seen', deltaKcal: review.deltaKcal, avg: review.avg, deltaKg: review.deltaKg })
+      ui.undo('Bilan vu', undo)
     }
     list.push(
       <Row
         key="bilan"
         icon="trend"
         title="Bilan du lundi"
-        sub={`${agent?.macros ? agentTitle(agent.macros, targets, goal) : review.title}${rows.merged ? ' · + conseils de l’agent' : ''}`}
+        sub={`${agent?.macros ? agentTitle(agent.macros, targets, goal) : review.title}${conseilsInBilan(cs.c, review.from, today) ? ' · + conseils' : ''}`}
         onOpen={() => ui.push(<BilanSheet />)}
         action={
           seenOnly && (
@@ -77,7 +78,7 @@ export function TodayInbox() {
         icon="bolt"
         tile="violet"
         title="Conseils de l’agent"
-        sub={cs.read ? pendingLabel(cs.macrosHere, cs.pending.length) : `À lire · semaine du ${formatShort(cs.c.semaine)}`}
+        sub={cs.read ? pendingShort(cs.macrosHere, cs.pending.length) : `À lire · semaine du ${formatShort(cs.c.semaine)}`}
         onOpen={() => ui.push(<ConseilsSheet />)}
       />,
     )

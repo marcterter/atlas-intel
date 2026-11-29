@@ -107,3 +107,13 @@ test('valeur affichée : une décimale sous 10 g, kcal entières', () => {
   assert.equal(fmtMacro(889.6, 'kcal'), '890 kcal')
   assert.equal(fmtMacro(7.4, 'kcal'), '7 kcal')
 })
+
+test('résumé de la feuille : à l’unité, comme la Diète (« 27 / 30 g · reste 3 g »)', async () => {
+  const { roundedLeft } = await import('../src/lib/macroRank.ts')
+  assert.deepEqual(roundedLeft(26.9, 30), { total: 27, goal: 30, left: 3 })
+  assert.deepEqual(roundedLeft(26.2, 30), { total: 26, goal: 30, left: 4 })
+  assert.deepEqual(roundedLeft(147.6, 150), { total: 148, goal: 150, left: 2 })
+  assert.deepEqual(roundedLeft(180.4, 180), { total: 180, goal: 180, left: 0 }, 'pas de « +0,4 g » en rouge')
+  assert.deepEqual(roundedLeft(0.4, 30), { total: 0, goal: 30, left: 30 })
+  assert.deepEqual(roundedLeft(2412, 2400), { total: 2412, goal: 2400, left: -12 })
+})

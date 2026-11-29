@@ -94,7 +94,7 @@ test('agent IA : tes notes (séance, exercice, ressenti, bilan), de la plus réc
   assert.equal(capped[0].date, '2026-11-29')
   assert.equal(capped[0].texte.length, 400)
   assert.equal(capped.find((n) => n.date === '2026-11-02')?.texte.length, 160)
-  assert.ok(JSON.stringify(capped).length < 24000)
+  assert.ok(JSON.stringify(capped).length < 32000)
 })
 
 test('agent IA : le contexte envoyé au sheet contient tes notes et ton objectif fibres', () => {
@@ -220,7 +220,7 @@ test('agent IA : semaine analysée en entier, les semaines d’avant en bref', (
     notes.map((n) => n.date),
     [...notes.map((n) => n.date)].sort().reverse(),
   )
-  assert.ok(JSON.stringify(notes).length < 24000)
+  assert.ok(JSON.stringify(notes).length < 32000)
 })
 
 test('agent IA : séries de travail seulement, échec et dégressive notés ; l’exercice du programme remplacé', () => {
@@ -317,4 +317,42 @@ test('objectif fibres : repère 14 g pour 1 000 kcal, jamais sous 30 g', () => {
   assert.equal(fiberReference(2640), 37)
   assert.equal(fiberReference(2100), 30)
   assert.equal(fiberReference(1500), 30)
+})
+
+test('agent IA : semaine très remplie, aucune note de la semaine analysée ne disparaît, et le fil d’avant reste', () => {
+  // 5 séances (compte rendu de ~1 000 caractères, 4 notes d'exercice de ~330), un compte rendu dicté de
+  // ~1 000 caractères chaque jour, le ressenti et 2 photos de repas par jour ; plus 3 semaines d'avant.
+  const today = '2026-11-30'
+  const sessions: Session[] = []
+  const agentNotes: AgentNote[] = []
+  const daylogs: Record<string, DayLog> = {}
+  for (let i = 0; i < 28; i++) {
+    const date = addDays('2026-11-29', -i)
+    const week = date >= '2026-11-23'
+    if (!week || i % 7 < 5) {
+      const exos = [0, 1, 2, 3].map((j) => ex(`${date}-${j}`, j % 2 ? 'x-marteau' : 'x-dc', [set(55, 10), set(52.5, 9)], { note: lorem(330, `[EX ${date} ${j}]`) }))
+      sessions.push(session(`s-${date}`, date, 'Upper A', exos, { note: lorem(1000, `[SN ${date}]`) }))
+    }
+    agentNotes.push({ id: `j-${date}`, date, kind: 'journee', text: lorem(1000, `[JDICT ${date}]`), createdAt: 1 })
+    for (const meal of ['dejeuner', 'diner'] as const) agentNotes.push({ id: `r-${date}-${meal}`, date, kind: 'repas', meal, text: lorem(150, `[MEAL ${date}]`), photo: 'p', createdAt: 1 })
+    daylogs[date] = log(date, lorem(300, `[DAY ${date}]`))
+  }
+  const m = { sessions, agentNotes, daylogs, checkins: [] as CheckIn[], customExercises: custom }
+  const notes = recentNotes(m, today)
+  const tag = (t: string) => t.split(' ')[0] + ' ' + t.split(' ')[1]
+  // Chaque note de la semaine analysée est là, en entier ou en bref (« … ») ; le compte rendu du lundi 23 aussi.
+  const weekTags = [
+    ...sessions.filter((s) => s.date >= '2026-11-23').flatMap((s) => [s.note!, ...s.exercises.map((e) => e.note!)]),
+    ...agentNotes.filter((n) => n.date >= '2026-11-23').map((n) => n.text),
+    ...Object.values(daylogs).filter((d) => d.date >= '2026-11-23').map((d) => d.note),
+  ].map(tag)
+  for (const t of weekTags) assert.ok(notes.some((n) => n.texte.startsWith(t)), t)
+  assert.ok(notes.some((n) => n.date === '2026-11-23' && n.ou === 'Compte rendu de la journée'))
+  // Le fil des semaines d'avant arrive encore (une note qui revient d'une semaine à l'autre).
+  assert.ok(notes.filter((n) => n.date < '2026-11-23').length > 0)
+  assert.deepEqual(notes.map((n) => n.date), [...notes.map((n) => n.date)].sort().reverse())
+  assert.ok(JSON.stringify(notes).length < 32000)
+  // Et le contexte complet tient toujours dans la cellule du sheet.
+  const ctx = buildContexte({ ...defaultData(), ...m }, today)
+  assert.ok(JSON.stringify(ctx).length <= 45000, String(JSON.stringify(ctx).length))
 })

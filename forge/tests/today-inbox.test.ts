@@ -82,3 +82,38 @@ test('matin : à partir de 14 h → à sa place habituelle', () => {
   assert.equal(morningPending([], {}, TODAY, 14), false)
   assert.equal(morningPending([], {}, TODAY, 21), false)
 })
+
+test('bilan du lundi : ses conseils restent affichés une fois lus (rouvert, ou après « OK » en ligne)', async () => {
+  const { conseilsInBilan } = await import('../src/lib/review.ts')
+  assert.equal(conseilsInBilan({ semaine: FROM }, FROM, TODAY), true, 'lus ou non : d’après les données')
+  assert.equal(conseilsInBilan({ semaine: '2026-11-16' }, FROM, TODAY), false, 'conseils d’une autre semaine')
+  assert.equal(conseilsInBilan({ semaine: FROM }, FROM, '2026-12-08'), false, 'plus de deux semaines après')
+  assert.equal(conseilsInBilan(null, FROM, TODAY), false)
+  // « OK » en ligne ne marque plus les conseils lus : pas encore lus, ils reviennent sur leur ligne.
+  assert.deepEqual(rows({ reviewDue: false, conseils: { semaine: FROM } }), { bilan: false, merged: false, conseils: true })
+})
+
+test('bilan du lundi : « OK », « Garder » et « Appliquer » s’annulent', async () => {
+  const { defaultData, useStore } = await import('../src/store/store.ts')
+  const base = defaultData()
+  useStore.setState({ ...base, reviews: {} })
+  const monday = '2026-11-30'
+  const seen = useStore.getState().decideReview(monday, { decision: 'seen', deltaKcal: 0, avg: 77, deltaKg: -0.2 })
+  assert.equal(useStore.getState().reviews[monday]?.decision, 'seen')
+  seen.undo()
+  assert.equal(useStore.getState().reviews[monday], undefined, 'de nouveau à trancher')
+  const next = { ...base.targets, base: { ...base.targets.base, kcal: 2300 } }
+  const applied = useStore.getState().decideReview(monday, { decision: 'applied', deltaKcal: -100, avg: 77, deltaKg: 0 }, next)
+  assert.equal(useStore.getState().targets.base.kcal, 2300)
+  assert.ok(Object.keys(useStore.getState().dirty.days).length > 0, 'les objectifs du jour repartent au sheet')
+  applied.undo()
+  assert.equal(useStore.getState().targets.base.kcal, base.targets.base.kcal)
+  assert.equal(useStore.getState().reviews[monday], undefined)
+})
+
+test('ressenti du matin : le sous-titre ne redemande pas la pesée déjà faite', async () => {
+  const { morningLabel } = await import('../src/lib/body.ts')
+  assert.equal(morningLabel(true, false), 'Nuit à noter')
+  assert.equal(morningLabel(false, true), 'Pesée à noter')
+  assert.equal(morningLabel(false, false), 'Pesée et nuit à noter')
+})

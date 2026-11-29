@@ -319,11 +319,17 @@ function push_(body) {
       }
     };
     // L'entraînement d'abord : ses exercices hors programme vont dans les notes du jour.
-    const training = run(function () { return writeCoachTraining_(sessions.filter(function (s) { return s && !s.deleted; })); });
-    run(function () { return writeCoachDays_(days, (training && training.extras) || {}); });
+    const live = sessions.filter(function (s) { return s && !s.deleted; });
+    const training = run(function () { return writeCoachTraining_(live); });
+    const jours = run(function () { return writeCoachDays_(days, (training && training.extras) || {}); });
     // Récap des écarts au programme de la semaine, pour le check-up du vendredi (app à jour seulement).
     if (body.ecarts) run(function () { return writeCoachRecaps_(body.ecarts); });
-    coach = { ok: ok, message: parts.join(' · '), info: infos.join(' · '), cells: cells };
+    // Ce que le sheet du coach n'a pas pris (ligne ou semaine pas encore créée) : l'app le renverra.
+    const missing = {
+      days: jours ? jours.missing || [] : days.map(function (d) { return d.date; }),
+      sessions: training ? training.missing || [] : live.map(function (s) { return s.id; }),
+    };
+    coach = { ok: ok, message: parts.join(' · '), info: infos.join(' · '), cells: cells, missing: missing };
   }
   return { ok: true, version: VERSION, written: { days: days.length, sessions: sessions.length, bilans: bilans.length }, coach: coach };
 }
@@ -904,7 +910,7 @@ function writeCoachDays_(days, extras) {
       cells++;
     });
   });
-  return { ok: missing.length === 0, message: missing.length ? 'date(s) absente(s) du suivi journalier : ' + missing.join(', ') : '', cells: cells };
+  return { ok: missing.length === 0, message: missing.length ? 'date(s) absente(s) du suivi journalier : ' + missing.join(', ') : '', cells: cells, missing: missing };
 }
 
 const dayRowCache_ = {};
@@ -1255,7 +1261,7 @@ function bandDate_(start, label, index) {
  */
 function writeCoachTraining_(sessions) {
   const cfg = COACH_MAPPING && COACH_MAPPING.entrainement;
-  const out = { ok: true, message: '', cells: 0, extras: {}, info: '' };
+  const out = { ok: true, message: '', cells: 0, extras: {}, info: '', missing: [] };
   if (!COACH_SHEET_URL || !cfg) return out;
   // Ordre chronologique : si une séance est faite deux fois dans la semaine, la dernière gagne.
   const todo = sessions
@@ -1318,6 +1324,7 @@ function writeCoachTraining_(sessions) {
     const place = placeSession_(st, own);
     if (place.error) {
       problems.push(place.error);
+      out.missing.push(s.id);
       return;
     }
     if (!place.band) {

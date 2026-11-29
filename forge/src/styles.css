@@ -191,6 +191,12 @@ select {
   gap: 12px;
 }
 
+/* Ajout d'aliment : les 4 boutons tiennent dans la marge jusqu'à 360 px. */
+.addfood-grid > .btn {
+  min-width: 0;
+  padding: 0 8px;
+}
+
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -237,6 +243,10 @@ select {
 
 .danger {
   color: var(--danger);
+}
+
+.warn {
+  color: var(--warn);
 }
 
 /* ---------- Cartes ---------- */
@@ -508,6 +518,30 @@ button.list-item:active {
   height: 26px;
   padding: 0 9px;
   font-size: 12px;
+}
+
+/* Objectif fibres dans la Diète : souligné, touchable sans ouvrir le détail de la ligne. */
+.link-btn.fiber-goal {
+  font-size: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  padding: 6px 2px;
+  margin: -6px 0;
+}
+
+/* Note d'un exercice pas encore écrite (Détail) : un crayon à côté du chevron, sans hauteur en plus. */
+.note-pen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: -9px 0;
+  border-radius: 10px;
+  color: var(--text-3);
+}
+.note-pen:active {
+  background: var(--surface-2);
 }
 
 .chips {
@@ -1085,6 +1119,13 @@ textarea.input {
   overflow-y: auto;
 }
 
+/* Saisie d'un nombre : la valeur de référence (dernière pesée…) reste discrète, elle ne passe pas pour remplie. */
+.num-prompt::placeholder {
+  font-weight: 400;
+  color: var(--text-3);
+  opacity: 0.6;
+}
+
 .modal h3 {
   margin: 4px 0 6px;
   font-family: var(--font-display);
@@ -1115,11 +1156,12 @@ textarea.input {
 
 /* ---------- Toasts ---------- */
 
+/* Sous l'en-tête des panneaux (✕, retour) et les flèches de jour de la Diète : ils restent touchables. */
 .toasts {
   position: fixed;
   left: 0;
   right: 0;
-  top: calc(var(--safe-top) + 10px);
+  top: calc(var(--safe-top) + 64px);
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -1907,11 +1949,22 @@ button.advice {
 }
 
 .macro-scope .l {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
+  letter-spacing: -0.1px;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--text-3);
+}
+
+/* iPhone SE / mini : « COLLATION » tient dans sa case. */
+@media (max-width: 380px) {
+  .macro-scope {
+    gap: 2px;
+  }
+  .macro-scope .l {
+    font-size: 10px;
+  }
 }
 
 .macro-scope b {
@@ -2411,15 +2464,17 @@ code,
   padding: 0 8px;
 }
 
-/* Rangée « Noter » : icône au-dessus du libellé, trois boutons qui tiennent à 375 px. */
+/* Rangée « Noter » : icône au-dessus du libellé, trois boutons qui tiennent à 375 px, libellés sur une ligne. */
 .btn.noter-btn {
   flex-direction: column;
+  justify-content: flex-start;
   height: 58px;
-  gap: 3px;
-  padding: 0 6px;
+  gap: 4px;
+  padding: 11px 2px 0;
   font-size: 13px;
+  letter-spacing: -0.1px;
   line-height: 1.15;
-  white-space: normal;
+  white-space: nowrap;
   text-align: center;
 }
 

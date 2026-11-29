@@ -24,6 +24,8 @@ interface UIState {
   sheets: SheetEntry[]
   toasts: Toast[]
   dialog: ReactNode | null
+  /** Fenêtre de saisie : toucher le fond ne la ferme pas (seuls Annuler et Valider). */
+  dialogLocked: boolean
   setTab: (t: Tab) => void
   setDate: (d: ISODate) => void
   push: (node: ReactNode, key?: string) => void
@@ -32,7 +34,7 @@ interface UIState {
   replaceTop: (node: ReactNode, key?: string) => void
   toast: (text: string, kind?: Toast['kind'], action?: Toast['action']) => void
   dismissToast: (id: number) => void
-  openDialog: (node: ReactNode) => void
+  openDialog: (node: ReactNode, opts?: { locked?: boolean }) => void
   closeDialog: () => void
 }
 
@@ -44,6 +46,7 @@ export const useUI = create<UIState>()((set, get) => ({
   sheets: [],
   toasts: [],
   dialog: null,
+  dialogLocked: false,
   setTab: (tab) => set({ tab }),
   setDate: (date) => set({ date }),
   push: (node, key) => {
@@ -59,9 +62,9 @@ export const useUI = create<UIState>()((set, get) => ({
     setTimeout(() => get().dismissToast(id), action ? 5000 : kind === 'err' ? 4200 : 2600)
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
-  openDialog: (node) => set({ dialog: node }),
+  openDialog: (node, opts) => set({ dialog: node, dialogLocked: !!opts?.locked }),
   closeDialog: () => {
-    if (get().dialog) set({ dialog: null })
+    if (get().dialog) set({ dialog: null, dialogLocked: false })
   },
 }))
 

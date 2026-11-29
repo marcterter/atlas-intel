@@ -120,6 +120,13 @@ export function pickData(s: AppData): AppData {
   return out as unknown as AppData
 }
 
+/** Note sans son erreur d'envoi (modifiée, ou enfin partie). */
+const noError = (n: AgentNote): AgentNote => {
+  if (n.sendError == null) return n
+  const { sendError: _, ...rest } = n
+  return rest
+}
+
 const bump = (rec: Record<string, number>, key: string) => ({ ...rec, [key]: (rec[key] ?? 0) + 1 })
 const touchDays = (dirty: DirtyState, ...dates: ISODate[]): DirtyState => {
   let days = dirty.days
@@ -195,15 +202,22 @@ export interface Actions {
    * retire sa note `fromSessionNote`. Renvoie true si quelque chose a changé (à l'appelant de synchroniser).
    */
   mirrorSessionDebrief: (sessionId: string) => boolean
+  /**
+   * Rattrapage : recopie le compte rendu de chaque séance des 7 derniers jours (rien si c'est déjà fait), sauf
+   * celles dont le récap est ouvert (`skip`).
+   */
+  mirrorRecentDebriefs: (skip?: (sessionId: string) => boolean) => boolean
   markAgentNoteSent: (id: string, key: string) => void
+  /** Envoi refusé pour cette note (null : plus d'erreur) ; les autres notes partent quand même. */
+  markAgentNoteError: (id: string, error: string | null) => void
   clearAgentNotesDel: (ids: string[]) => void
   /** Notes tranchées depuis plus de 5 semaines : retirées (et du sheet). Renvoie leurs photos à effacer. */
   pruneAgentNotes: (today: ISODate) => string[]
   setAgentResults: (list: AgentNoteResult[]) => void
   /** Applique (ce qui est coché) ou ignore la réponse de l'agent de nuit. */
   decideAgentNote: (id: string, state: 'applique' | 'ignore', pick?: AgentNotePick) => { undo: () => void; foods: number }
-  /** Bilan du lundi : appliquer les objectifs proposés, garder les siens, ou simplement « vu ». */
-  decideReview: (monday: ISODate, decision: Omit<ReviewDecision, 'at'>, next?: Targets | null) => void
+  /** Bilan du lundi : appliquer les objectifs proposés, garder les siens, ou simplement « vu ». `undo` remet tout. */
+  decideReview: (monday: ISODate, decision: Omit<ReviewDecision, 'at'>, next?: Targets | null) => { undo: () => void }
   saveCheckIn: (c: CheckIn) => void
   deleteCheckIn: (id: string) => void
   /** Photo de bilan envoyée à l'agent : retenue pour ne pas la renvoyer (sans relancer de synchro). */
@@ -335,15 +349,17 @@ export const useStore = create<State>()((set, get) => ({
         dirty: { ...touchDays(s.dirty, old.date, next.date), sessions: bump(s.dirty.sessions, id) },
       }
     }),
-  deleteSession: (id) =>
-    set((s) => {
-      const old = s.sessions.find((x) => x.id === id)
-      if (!old) return {}
-      return {
-        sessions: s.sessions.filter((x) => x.id !== id),
-        dirty: { ...touchDays(s.dirty, old.date), sessions: bump(s.dirty.sessions, id) },
-      }
-    }),
+  deleteSession: (id) => {
+    const old = get().sessions.find((x) => x.id === id)
+    if (!old) return
+    set((s) => ({
+      sessions: s.sessions.filter((x) => x.id !== id),
+      dirty: { ...touchDays(s.dirty, old.date), sessions: bump(s.dirty.sessions, id) },
+    }))
+    // Sa copie du compte rendu pour l'agent de nuit part avec elle (et du sheet). Les notes dictées restent.
+    const mirror = (get().agentNotes ?? []).find((n) => n.fromSessionNote && n.sessionId === id)
+    if (mirror) get().deleteAgentNote(mirror.id)
+  },
 
   addEntry: (e, food) => {
     const id = uid('f')
@@ -520,7 +536,7 @@ export const useStore = create<State>()((set, get) => ({
       const agentNotesVu = { ...(s.agentNotesVu ?? {}) }
       delete agentResults[id]
       delete agentNotesVu[id]
-      return { agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...n, ...patch } : n)), agentResults, agentNotesVu }
+      return { agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...noError(n), ...patch } : n)), agentResults, agentNotesVu }
     }),
   deleteAgentNote: (id) =>
     set((s) => {
@@ -534,20 +550,33 @@ export const useStore = create<State>()((set, get) => ({
         agentNotes: (s.agentNotes ?? []).filter((x) => x.id !== id),
         agentResults,
         agentNotesVu,
-        agentNotesDel: n.sent ? [...(s.agentNotesDel ?? []), id] : s.agentNotesDel,
+        // Script v13 : retirée du sheet même si son envoi était en cours (le script ignore un id inconnu).
+        agentNotesDel: n.sent || (s.sync.scriptVersion ?? 0) >= 13 ? [...(s.agentNotesDel ?? []), id] : s.agentNotesDel,
       }
     }),
   mirrorSessionDebrief: (sessionId) => {
     const s = get()
     const session = s.sessions.find((x) => x.id === sessionId)
     if (!session) return false
-    const m = debriefMirrorOp(session, s.agentNotes ?? [], s.agentNotesVu ?? {}, todayISO())
+    const m = debriefMirrorOp(session, s.agentNotes ?? [], s.agentNotesVu ?? {}, todayISO(), s.agentResults ?? {}, s.sessions)
     if (m.op === 'add') get().addAgentNote({ date: session.date, kind: 'seance', sessionId, text: m.text, fromSessionNote: true })
     else if (m.op === 'update') get().updateAgentNote(m.id, { text: m.text })
     else if (m.op === 'delete') get().deleteAgentNote(m.id)
     return m.op !== 'none'
   },
-  markAgentNoteSent: (id, key) => set((s) => ({ agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...n, sent: key } : n)) })),
+  mirrorRecentDebriefs: (skip) => {
+    const since = addDays(todayISO(), -6)
+    let changed = false
+    for (const x of get().sessions) if (!x.imported && x.date >= since && !skip?.(x.id) && get().mirrorSessionDebrief(x.id)) changed = true
+    return changed
+  },
+  markAgentNoteSent: (id, key) => set((s) => ({ agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...noError(n), sent: key } : n)) })),
+  markAgentNoteError: (id, error) =>
+    set((s) => {
+      const n = (s.agentNotes ?? []).find((x) => x.id === id)
+      if (!n || (n.sendError ?? null) === error) return {}
+      return { agentNotes: (s.agentNotes ?? []).map((x) => (x.id !== id ? x : error ? { ...x, sendError: error } : noError(x))) }
+    }),
   clearAgentNotesDel: (ids) => set((s) => ({ agentNotesDel: (s.agentNotesDel ?? []).filter((x) => !ids.includes(x)) })),
   pruneAgentNotes: (today) => {
     const s = get()
@@ -657,11 +686,24 @@ export const useStore = create<State>()((set, get) => ({
     })
     return { undo }
   },
-  decideReview: (monday, decision, next) =>
-    set((s) => ({
+  decideReview: (monday, decision, next) => {
+    const s = get()
+    const prev = { review: s.reviews[monday], targets: s.targets }
+    const apply = decision.decision === 'applied' && !!next
+    set({
       reviews: { ...s.reviews, [monday]: { ...decision, at: Date.now() } },
-      ...(decision.decision === 'applied' && next ? { targets: next } : {}),
-    })),
+      // Le jour même repart vers le sheet avec ses nouveaux objectifs.
+      ...(apply && next ? { targets: next, dirty: touchDays(s.dirty, todayISO()) } : {}),
+    })
+    const undo = () =>
+      set((cur) => {
+        const reviews = { ...cur.reviews }
+        if (prev.review) reviews[monday] = prev.review
+        else delete reviews[monday]
+        return apply ? { reviews, targets: prev.targets, dirty: touchDays(cur.dirty, todayISO()) } : { reviews }
+      })
+    return { undo }
+  },
   saveCheckIn: (c) =>
     set((s) => {
       const exists = s.checkins.some((x) => x.id === c.id)

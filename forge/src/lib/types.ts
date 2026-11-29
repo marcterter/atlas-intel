@@ -335,6 +335,8 @@ export interface SyncConfig {
   scriptVersion?: number | null
   /** Empreinte du dernier contexte envoyé pour l'agent IA : renvoyé dès qu'il change, même sans autre donnée. */
   contexteKey?: string | null
+  /** Jours et séances que le sheet du coach n'a pas pris (ligne ou semaine pas encore créée) : renvoyés plus tard. */
+  coachRetry?: { days: ISODate[]; sessions: string[] } | null
 }
 
 export type ProgramChangeType = 'series' | 'reps' | 'rir' | 'ajouter' | 'retirer' | 'remplacer'
@@ -428,6 +430,8 @@ export interface AgentNote {
   sent?: string
   /** Copie, faite par l’app, du compte rendu écrit sur la séance (Session.note) pour l’agent de nuit : la séance fait foi. */
   fromSessionNote?: boolean
+  /** Dernier envoi refusé (photo introuvable sur le téléphone, réponse du script) : affiché sur la note. */
+  sendError?: string
 }
 
 /** Aliment estimé par l'agent de nuit (valeurs pour la quantité mangée). */

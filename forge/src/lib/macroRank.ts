@@ -54,6 +54,16 @@ export function fmtMacro(v: number, macro: MacroKey, unit = true): string {
   return unit ? `${n} ${MACRO_META[macro].unit}` : n
 }
 
+/**
+ * Résumé « total / objectif · reste » de la feuille, à l'unité comme la Diète et Aujourd'hui : le reste se
+ * calcule sur les chiffres affichés (« 27 / 30 g · reste 3 g », jamais « reste 3,1 g » ni « +0,4 g »).
+ */
+export function roundedLeft(total: number, goal: number): { total: number; goal: number; left: number } {
+  const t = Math.round(total)
+  const g = Math.round(goal)
+  return { total: t, goal: g, left: g - t }
+}
+
 export function entryKind(e: Pick<FoodEntry, 'foodId' | 'portionLabel'>): RankKind {
   if (e.foodId?.startsWith('r:')) return 'recipe'
   if (e.foodId) return 'food'
