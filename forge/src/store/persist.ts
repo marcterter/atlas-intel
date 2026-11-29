@@ -1,8 +1,14 @@
 // Stockage local : IndexedDB (fiable sur iPhone une fois l'app ajoutée à l'écran d'accueil),
 // avec repli sur localStorage puis mémoire si le navigateur refuse.
-import { createStore, del, delMany, get, keys, set, type UseStore } from 'idb-keyval'
+import { createStore, del, delMany, get, getMany, keys, set, setMany, type UseStore } from 'idb-keyval'
 
 const DATA_KEY = 'forge:data:v1'
+/**
+ * Séance en cours et chrono de repos, rangés à part : chaque série validée n'écrit que ces quelques Ko au lieu
+ * de toutes les données (plus d'un Mo après un an). Le gros bloc garde le même format (export, anciennes versions).
+ */
+const LIVE_KEY = 'forge:live:v1'
+const LIVE_FIELDS = ['active', 'restTimer'] as const
 
 let idb: UseStore | null = null
 export type StorageMode = 'idb' | 'local' | 'memory'
@@ -27,9 +33,9 @@ export async function loadData(): Promise<unknown | null> {
   const store = getIdb()
   if (store) {
     try {
-      const v = await withTimeout(get(DATA_KEY, store), 4000)
+      const [v, live] = await withTimeout(getMany([DATA_KEY, LIVE_KEY], store), 4000)
       mode = 'idb'
-      if (v != null) return v
+      if (v != null) return mergeLive(v, live)
       // Migration éventuelle depuis localStorage
       const ls = readLocal()
       return ls
@@ -52,10 +58,25 @@ function readLocal(): unknown | null {
   return raw ? JSON.parse(raw) : null
 }
 
-export async function saveData(data: unknown): Promise<void> {
+/** Données chargées : la séance en cours rangée à part l'emporte sur celle du gros bloc (plus récente). */
+export function mergeLive(blob: unknown, live: unknown): unknown {
+  if (!blob || typeof blob !== 'object' || !live || typeof live !== 'object') return blob
+  const l = live as Record<string, unknown>
+  return { ...blob, active: l.active ?? null, restTimer: l.restTimer ?? null }
+}
+
+/** Seuls la séance en cours ou le chrono ont changé depuis une écriture complète : on n'écrit qu'eux. */
+export function isHotOnly(changed: readonly string[], hadSaved: boolean): boolean {
+  return hadSaved && changed.length > 0 && changed.every((k) => (LIVE_FIELDS as readonly string[]).includes(k))
+}
+
+/** `hotOnly` : n'écrit que la séance en cours et le chrono (IndexedDB) ; sinon tout, en une transaction. */
+export async function saveData(data: { active: unknown; restTimer: unknown }, hotOnly = false): Promise<void> {
   if (mode === 'idb' && idb) {
     try {
-      await set(DATA_KEY, data, idb)
+      const live = { active: data.active, restTimer: data.restTimer }
+      if (hotOnly) await set(LIVE_KEY, live, idb)
+      else await setMany([[DATA_KEY, data], [LIVE_KEY, live]], idb)
       return
     } catch {
       mode = 'local'

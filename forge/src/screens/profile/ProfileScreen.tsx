@@ -6,7 +6,7 @@ import { SyncSetup } from './SyncSetup.tsx'
 import { ShortcutGuide } from './Guides.tsx'
 import { ConseilsSheet } from '../today/Conseils.tsx'
 import { useStore, exportJSON, parseImport } from '../../store/store.ts'
-import { checkForUpdate } from '../../lib/update.ts'
+import { checkForUpdate, requestUpdate } from '../../lib/update.ts'
 import { storageMode } from '../../store/persist.ts'
 import { ui } from '../../store/ui.ts'
 import { ACTIVITY, GOALS, ageFrom } from '../../lib/nutrition.ts'
@@ -218,10 +218,13 @@ export function ProfileScreen() {
           style={{ alignSelf: 'center' }}
           onClick={async () => {
             const r = await checkForUpdate()
-            ui.toast(
-              r === 'nouvelle' ? 'Mise à jour en cours : l’app va se recharger' : r === 'a-jour' ? 'Tu as la dernière version' : 'Vérification impossible (hors connexion ?)',
-              r === 'indisponible' ? 'err' : 'ok',
-            )
+            if (r === 'nouvelle') {
+              // Jamais pendant une séance : elle s'installera quand tu quitteras l'app, séance finie.
+              if (useStore.getState().active) return ui.toast('Mise à jour prête : elle s’installera après ta séance', 'ok')
+              requestUpdate()
+              return ui.toast('Mise à jour… l’app se recharge', 'ok')
+            }
+            ui.toast(r === 'a-jour' ? 'Tu as la dernière version' : 'Vérification impossible (hors connexion ?)', r === 'indisponible' ? 'err' : 'ok')
           }}
         >
           Rechercher une mise à jour

@@ -10,7 +10,7 @@ import { Onboarding } from './screens/onboarding/Onboarding.tsx'
 import { RestTimerBar } from './screens/training/RestTimer.tsx'
 import { useStore } from './store/store.ts'
 import { useUI, type Tab } from './store/ui.ts'
-import { dirtyCount, isConfigured, syncNow } from './lib/sync.ts'
+import { dirtyRev, isConfigured, pushOnLeave, syncNow } from './lib/sync.ts'
 import { todayISO } from './lib/date.ts'
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
@@ -50,9 +50,14 @@ function TabBar() {
   )
 }
 
-/** Synchronise au démarrage, au retour dans l'app et quelques secondes après chaque modification. */
+/**
+ * Synchronise au démarrage, au retour dans l'app et 12 s après la dernière modification ; en quittant l'app,
+ * envoie tout de suite ce qui attend (téléphone verrouillé juste après une saisie).
+ */
 function useAutoSync() {
-  const pending = useStore((s) => dirtyCount(s))
+  // Change à chaque modification (même d'un jour déjà en attente) : le délai repart à chaque saisie.
+  const rev = useStore((s) => dirtyRev(s))
+  const lastPush = useStore((s) => s.sync.lastPushAt)
   const configured = useStore((s) => isConfigured(s))
   const lastRun = useRef(0)
 
@@ -65,23 +70,28 @@ function useAutoSync() {
       void syncNow()
     }
     run(true)
-    const onVis = () => document.visibilityState === 'visible' && run()
+    const onVis = () => (document.visibilityState === 'visible' ? run() : pushOnLeave())
+    const onLeave = () => pushOnLeave()
     const onOnline = () => run(true)
     document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('pagehide', onLeave)
     window.addEventListener('online', onOnline)
     return () => {
       document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('pagehide', onLeave)
       window.removeEventListener('online', onOnline)
     }
   }, [configured])
 
+  // Après une modification : envoi seul, sans relire le sheet. Réarmé après chaque envoi, pour ce qui a été
+  // modifié pendant qu'il partait.
   useEffect(() => {
-    if (!configured || pending === 0) return
+    if (!configured || rev === 0) return
     const t = setTimeout(() => {
-      if (navigator.onLine && !useStore.getState().active) void syncNow()
+      if (navigator.onLine && !useStore.getState().active) void syncNow({ pushOnly: true })
     }, 12_000)
     return () => clearTimeout(t)
-  }, [configured, pending])
+  }, [configured, rev, lastPush])
 }
 
 /** Si l'app reste ouverte d'un jour à l'autre, on revient sur "aujourd'hui". */

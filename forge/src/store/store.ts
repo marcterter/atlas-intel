@@ -36,7 +36,7 @@ import { applyChange, changeKey } from '../lib/programChanges.ts'
 import { applyMacroProposal } from '../lib/macroProposal.ts'
 import { weekTrend } from '../lib/review.ts'
 import { freezeMakeUps } from '../lib/makeup.ts'
-import { clearData, loadData, requestPersistence, saveData } from './persist.ts'
+import { clearData, isHotOnly, loadData, requestPersistence, saveData } from './persist.ts'
 import type { ImportPlan } from '../lib/coach.ts'
 import { applySessionNotes, dayPatch, debriefMirrorOp, noteKey, resultDay, sessionForNote, sessionPart, type AgentNotePick } from '../lib/agentNotes.ts'
 
@@ -714,16 +714,29 @@ function templates(): Routine[] {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let lastSaved: AppData | null = null
+let saving: Promise<void> = Promise.resolve()
 
-function flush() {
+function flush(): Promise<void> {
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
   }
   const data = pickData(useStore.getState())
-  if (lastSaved && DATA_KEYS.every((k) => lastSaved![k] === data[k])) return
+  const changed = DATA_KEYS.filter((k) => lastSaved?.[k] !== data[k])
+  if (!changed.length) return saving
+  // Pendant une séance, une série validée ne touche que `active` et `restTimer` : on n'écrit qu'eux.
+  const hotOnly = isHotOnly(changed, lastSaved != null)
   lastSaved = data
-  void saveData(data)
+  saving = saveData(data, hotOnly).catch(() => {
+    // Écriture ratée : la prochaine réécrit tout.
+    lastSaved = null
+  })
+  return saving
+}
+
+/** Écrit tout de suite ce qui a changé et attend la fin de l'écriture (avant que l'app se recharge). */
+export async function flushNow(): Promise<void> {
+  await flush()
 }
 
 export async function hydrate(): Promise<void> {

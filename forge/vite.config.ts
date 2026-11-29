@@ -32,7 +32,9 @@ export default defineConfig({
     react(),
     sheetScript(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt' : la nouvelle version attend que l'app la lance (update.ts), hors séance, en quittant l'app.
+      // ('autoUpdate' sans injectRegister ne l'installait jamais tant qu'iOS gardait l'app ouverte.)
+      registerType: 'prompt',
       injectRegister: false,
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -58,6 +60,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
+        // Premier lancement : le service worker prend la main tout de suite (hors connexion dès la 1re ouverture).
+        clientsClaim: true,
       },
     }),
   ],

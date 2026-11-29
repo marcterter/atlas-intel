@@ -82,11 +82,16 @@ export function Scanner({ date, meal, onPick }: { date: ISODate; meal: MealId; o
     ;(async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('nocam')
-        stream = await navigator.mediaDevices.getUserMedia({
+        const s = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false,
         })
-        if (stopped) return
+        // Fiche fermée pendant que la caméra démarrait : on l'éteint aussitôt.
+        if (stopped) {
+          s.getTracks().forEach((t) => t.stop())
+          return
+        }
+        stream = s
         const video = videoRef.current
         if (!video) return
         video.srcObject = stream

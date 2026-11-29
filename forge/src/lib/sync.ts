@@ -260,7 +260,7 @@ export async function ping(url: string, token: string): Promise<{ ok: boolean; m
     }
     return { ok: false, message: String(r.error ?? 'Erreur inconnue') }
   } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : 'Connexion impossible' }
+    return { ok: false, message: friendlyError(e, true) }
   }
 }
 
@@ -358,52 +358,83 @@ async function uploadExtras(url: string, token: string): Promise<string> {
   return parts.join(' · ')
 }
 
-let running: Promise<SyncResult> | null = null
-
-/** Récupère les pas envoyés par le Raccourci iOS puis envoie les modifications locales. */
-export function syncNow(opts: { pullOnly?: boolean } = {}): Promise<SyncResult> {
-  if (running) return running
-  running = doSync(opts).finally(() => {
-    running = null
-  })
-  return running
+export interface SyncOptions {
+  /** Pas seulement (fiche Pas) : rien n'est envoyé. */
+  pullOnly?: boolean
+  /** Après une modification : on envoie sans relire les pas, conseils et réponses de l'agent. */
+  pushOnly?: boolean
 }
 
-async function doSync({ pullOnly }: { pullOnly?: boolean }): Promise<SyncResult> {
+let running: Promise<SyncResult> | null = null
+let queued: Promise<SyncResult> | null = null
+
+/**
+ * Récupère les pas envoyés par le Raccourci iOS puis envoie les modifications locales. Demandée pendant une
+ * synchro, elle en relance une juste après, avec ce qui a changé entre-temps (une note dictée pendant l'envoi…).
+ */
+export function syncNow(opts: SyncOptions = {}): Promise<SyncResult> {
+  if (!running) {
+    running = doSync(opts).finally(() => {
+      running = null
+    })
+    return running
+  }
+  if (opts.pullOnly) return running
+  const next = () => {
+    queued = null
+    return syncNow()
+  }
+  queued ??= running.then(next, next)
+  return queued
+}
+
+/** Pas du Raccourci iOS (30 derniers jours) ; renvoie le nombre de jours mis à jour. */
+async function pullSteps(url: string, token: string): Promise<number> {
+  const r = await getAction(url, { action: 'steps', token, since: addDays(todayISO(), -30) })
+  if (!r.ok) throw new Error(String(r.error ?? 'Erreur'))
+  const list = (r.steps as { date: string; steps: number; at: number }[] | undefined) ?? []
+  const incoming: StepsDay[] = list
+    .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && Number.isFinite(Number(x.steps)))
+    .map((x) => ({ date: x.date, steps: Math.round(Number(x.steps)), source: 'sante', at: Number(x.at) || 0 }))
+  const before = useStore.getState().steps
+  useStore.getState().mergeRemoteSteps(incoming)
+  useStore.getState().setSync({ lastPullAt: Date.now(), lastError: null })
+  return incoming.filter((x) => {
+    const old = before.find((b) => b.date === x.date)
+    return !old || x.at > old.at
+  }).length
+}
+
+/**
+ * Empreinte du contexte de l'agent et du récap des écarts : sans autre donnée à envoyer, ils partent quand même
+ * s'ils ont changé, et au moins une fois par jour (séance de la veille pas faite…).
+ */
+function contexteKeyOf(payload: { contexte: unknown; ecarts: unknown }): string {
+  return hashText(`${todayISO()}|${JSON.stringify(payload.contexte)}|${JSON.stringify(payload.ecarts)}`)
+}
+
+async function doSync({ pullOnly, pushOnly }: SyncOptions): Promise<SyncResult> {
   const st = useStore.getState()
   if (!isConfigured(st)) return { ok: false, pushed: 0, pulledSteps: 0, message: 'Synchronisation non configurée' }
   const { url, token } = st.sync
   let pulledSteps = 0
-  try {
-    const r = await getAction(url, { action: 'steps', token, since: addDays(todayISO(), -30) })
-    if (!r.ok) throw new Error(String(r.error ?? 'Erreur'))
-    const list = (r.steps as { date: string; steps: number; at: number }[] | undefined) ?? []
-    const incoming: StepsDay[] = list
-      .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && Number.isFinite(Number(x.steps)))
-      .map((x) => ({ date: x.date, steps: Math.round(Number(x.steps)), source: 'sante', at: Number(x.at) || 0 }))
-    const before = useStore.getState().steps
-    useStore.getState().mergeRemoteSteps(incoming)
-    pulledSteps = incoming.filter((x) => {
-      const old = before.find((b) => b.date === x.date)
-      return !old || x.at > old.at
-    }).length
-    useStore.getState().setSync({ lastPullAt: Date.now(), lastError: null })
-  } catch (e) {
-    const message = e instanceof Error ? e.message : 'Connexion impossible'
-    useStore.getState().setSync({ lastError: message })
-    return { ok: false, pushed: 0, pulledSteps, message }
+  if (!pushOnly) {
+    // Les trois lectures en même temps ; conseils et réponses de l'agent gèrent leurs propres erreurs.
+    const [steps] = await Promise.allSettled([pullSteps(url, token), pullConseils(url, token), pullNoteResults(url, token)])
+    if (steps.status === 'rejected') {
+      const message = friendlyError(steps.reason)
+      useStore.getState().setSync({ lastError: message })
+      return { ok: false, pushed: 0, pulledSteps, message }
+    }
+    pulledSteps = steps.value
   }
-  await pullConseils(url, token)
-  await pullNoteResults(url, token)
   if (pullOnly) return { ok: true, pushed: 0, pulledSteps, message: 'Pas à jour' }
 
   const state = useStore.getState()
   const snap: DirtyState = structuredClone(state.dirty)
   const count = Object.keys(snap.days).length + Object.keys(snap.sessions).length + Object.keys(snap.checkins).length
-  // Sans autre donnée à envoyer, le contexte de l'agent (notes, objectifs, programme) part quand même s'il a changé,
-  // et au moins une fois par jour : le récap des écarts du coach se met à jour (séance de la veille pas faite…).
   const payload = buildPayload(state, snap)
-  const contexteKey = hashText(`${todayISO()}|${JSON.stringify(payload.contexte)}|${JSON.stringify(payload.ecarts)}`)
+  const contexteKey = contexteKeyOf(payload)
   if (count === 0 && contexteKey === state.sync.contexteKey) {
     const sent = await uploadExtras(url, token)
     return { ok: true, pushed: 0, pulledSteps, message: sent || 'Tout est à jour' }
@@ -422,10 +453,45 @@ async function doSync({ pullOnly }: { pullOnly?: boolean }): Promise<SyncResult>
     const sent = await uploadExtras(url, token)
     return { ok: true, pushed: count, pulledSteps, message: `Synchronisé${warn}${info}${old}${sent ? ` · ${sent}` : ''}` }
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Envoi impossible'
+    const message = friendlyError(e)
     useStore.getState().setSync({ lastError: message })
     return { ok: false, pushed: 0, pulledSteps, message }
   }
+}
+
+/** Au-delà, le navigateur refuse un envoi `keepalive` (64 Ko pour tous les envois en cours). */
+const LEAVE_MAX = 60_000
+let lastLeave = { body: '', at: 0 }
+
+/**
+ * L'app passe en arrière-plan (téléphone verrouillé juste après une saisie) : ce qui attend part tout de suite,
+ * en un seul envoi qui survit à la mise en veille, sans relire le sheet. Les modifications restent marquées :
+ * la prochaine synchro les renvoie, le script remplace simplement les lignes. Pas pendant une séance (verrouillage
+ * entre deux séries). Renvoie le corps envoyé, ou null.
+ */
+export function pushOnLeave(): string | null {
+  const state = useStore.getState()
+  if (!isConfigured(state) || !navigator.onLine || state.active) return null
+  const payload = buildPayload(state, structuredClone(state.dirty))
+  if (dirtyCount(state) === 0 && contexteKeyOf(payload) === state.sync.contexteKey) return null
+  const body = JSON.stringify({ action: 'push', token: state.sync.token, app: 'forge', version: 1, ...payload })
+  if (new TextEncoder().encode(body).length > LEAVE_MAX) return null
+  // 'visibilitychange' puis 'pagehide' à la fermeture : un seul envoi.
+  if (body === lastLeave.body && Date.now() - lastLeave.at < 10_000) return null
+  lastLeave = { body, at: Date.now() }
+  void fetch(state.sync.url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body }).catch(() => {})
+  return body
+}
+
+/**
+ * Message lisible pour une erreur d'envoi : le navigateur ne dit que « Failed to fetch » (« Load failed » sur
+ * iPhone). Ailleurs, les messages du script ou de parseResponse, déjà en français.
+ */
+export function friendlyError(e: unknown, ping = false): string {
+  const retry = ping ? '' : ' · nouvel essai au retour dans l’app'
+  if ((e as { name?: unknown } | null)?.name === 'AbortError') return `Le script n’a pas répondu à temps${retry}`
+  if (e instanceof TypeError) return `Sheet injoignable (pas de réseau ?${ping ? ' ou script pas déployé pour « Tout le monde »' : ''})${retry}`
+  return e instanceof Error ? e.message : 'Connexion impossible'
 }
 
 const photosText = (n: number) => `${n} photo${n > 1 ? 's' : ''} envoyée${n > 1 ? 's' : ''} à l’agent`
@@ -492,4 +558,11 @@ export function hashText(text: string): string {
 
 export function dirtyCount(s: Pick<State, 'dirty'>): number {
   return Object.keys(s.dirty.days).length + Object.keys(s.dirty.sessions).length + Object.keys(s.dirty.checkins).length
+}
+
+/** Change à chaque modification, même d'un jour déjà en attente (dirtyCount, lui, compte les jours). */
+export function dirtyRev(s: Pick<State, 'dirty'>): number {
+  let n = 0
+  for (const rec of [s.dirty.days, s.dirty.sessions, s.dirty.checkins]) for (const v of Object.values(rec)) n += v
+  return n
 }
