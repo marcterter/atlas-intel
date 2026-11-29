@@ -27,7 +27,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
     )
   }
 
-  const late = session.endedAt != null ? suggestedEnd(session, session.endedAt) : null
+  const late = session.endedAt != null && !session.imported ? suggestedEnd(session, session.endedAt) : null
   // Séances du programme du coach, par jour : une séance à toi peut compter pour l'une d'elles.
   const coachRoutines = routines.filter((r) => r.coachDay)
   const ownRoutine = routines.find((r) => r.id === session.routineId && !r.coachDay)

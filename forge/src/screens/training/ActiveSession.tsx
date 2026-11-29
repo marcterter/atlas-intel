@@ -6,6 +6,8 @@ import { ExercisePicker } from './ExercisePicker.tsx'
 import { RestTimerBar } from './RestTimer.tsx'
 import { SessionRecap } from './SessionRecap.tsx'
 import { ReorderSheet } from './Reorder.tsx'
+import { SessionDetail } from './SessionDetail.tsx'
+import { SessionHistorySheet } from './SessionHistory.tsx'
 import { ExerciseProgress } from '../progress/ExerciseProgress.tsx'
 import { findExercise, MUSCLE_LABEL } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
@@ -28,7 +30,7 @@ import {
   updateExercise,
   updateSet,
 } from '../../lib/sessionOps.ts'
-import { lastNoteFor, previousSets, sessionTonnage, sessionWorkSets, setLabel } from '../../lib/training.ts'
+import { lastNoteFor, lastSessionLike, previousSets, sessionFamily, sessionTonnage, sessionWorkSets, setLabel } from '../../lib/training.ts'
 import { adviseExercise, type Trend } from '../../lib/progression.ts'
 import { exerciseAdviceFor } from '../../lib/agent.ts'
 import { assignMakeUps, countForLabel, makeUpOptions } from '../../lib/makeup.ts'
@@ -73,6 +75,9 @@ export function ActiveSession() {
   // Séance à toi comptée pour un jour du programme : la ligne du coach de chaque exercice.
   const coachLines = useMemo(() => (active && coachPlanFor(active, routines) ? coachMapping(active, routines, custom) : null), [active, routines, custom])
 
+  // La dernière fois qu'on a fait cette séance (même séance, même jour du coach ou même nom) : à revoir d'un geste.
+  const lastTime = useMemo(() => (active ? lastSessionLike(history, active) : null), [history, active])
+
   if (!active) return null
 
   const tonnage = sessionTonnage(active, custom)
@@ -114,6 +119,8 @@ export function ActiveSession() {
     const c = await menuDialog(null, [
       { id: 'rename', label: 'Renommer la séance', icon: 'pencil' },
       { id: 'note', label: 'Note de séance', icon: 'note' },
+      ...(lastTime ? [{ id: 'last', label: `Revoir la dernière fois (${relativeDay(lastTime.date).toLowerCase()})`, icon: 'clock' }] : []),
+      { id: 'history', label: 'Toutes mes séances passées', icon: 'list' },
       ...(active.exercises.length > 1 ? [{ id: 'order', label: 'Réorganiser les exercices', icon: 'list' }] : []),
       { id: 'discard', label: 'Abandonner la séance', icon: 'trash', danger: true },
     ])
@@ -126,6 +133,8 @@ export function ActiveSession() {
       if (note !== undefined) updateActive((s) => ({ ...s, note }))
     }
     if (c === 'order') ui.push(<ReorderSheet />)
+    if (c === 'last' && lastTime) ui.push(<SessionDetail sessionId={lastTime.id} />)
+    if (c === 'history') ui.push(<SessionHistorySheet initialName={sessionFamily(active, routines)} />)
     if (c === 'discard' && (await confirmDialog({ title: 'Abandonner ?', message: 'Les séries de cette séance seront perdues.', confirm: 'Abandonner', danger: true }))) {
       discardSession()
     }
@@ -165,6 +174,15 @@ export function ActiveSession() {
             <div className="v">{fmtTonnage(tonnage)}</div>
           </div>
         </div>
+        {lastTime && (
+          <button className="last-time" onClick={() => ui.push(<SessionDetail sessionId={lastTime.id} />)}>
+            <Icon name="clock" size={16} />
+            <span className="grow">
+              Dernière fois : <b>{lastTime.name}</b> · {relativeDay(lastTime.date).toLowerCase()}
+            </span>
+            <span className="accent">Revoir</span>
+          </button>
+        )}
 
         <div className="stack">
           {active.exercises.length === 0 && (

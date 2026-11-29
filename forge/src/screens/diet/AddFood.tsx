@@ -77,8 +77,16 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
         },
       }
 
+  // Combien de fois chaque aliment a été noté : ceux qu'on mange souvent remontent dans la recherche.
+  const uses = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const e of entries) if (e.foodId) m.set(e.foodId, (m.get(e.foodId) ?? 0) + 1)
+    for (const id of favorites) m.set(id, (m.get(id) ?? 0) + 2)
+    return m
+  }, [entries, favorites])
+
   const all = useMemo(() => [...perso, ...Object.values(foods).filter((f) => f.source === 'off'), ...BASE_FOODS], [perso, foods])
-  const local = useMemo(() => (q.trim() ? searchFoods(q, all, 30) : []), [q, all])
+  const local = useMemo(() => (q.trim() ? searchFoods(q, all, 30, uses) : []), [q, all, uses])
 
   useEffect(() => {
     const query = q.trim()

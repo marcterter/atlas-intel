@@ -31,12 +31,19 @@ export function ExercisePicker({
     return seen
   }, [sessions])
 
+  // Séances où chaque exercice a été fait : à nom égal, ceux de ton programme passent devant.
+  const uses = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const s of sessions) for (const id of new Set(s.exercises.map((e) => e.exerciseId))) m.set(id, (m.get(id) ?? 0) + 1)
+    return m
+  }, [sessions])
+
   const list = useMemo(() => {
-    let l = searchExercises(q, all)
+    let l = searchExercises(q, all, uses)
     if (muscle === 'recents') l = recentIds.map((id) => l.find((e) => e.id === id)).filter((e): e is (typeof l)[number] => !!e)
     else if (muscle !== 'tous') l = l.filter((e) => e.muscle === muscle)
     return l
-  }, [q, all, muscle, recentIds])
+  }, [q, all, muscle, recentIds, uses])
 
   const toggle = (id: string) => {
     if (!multi) {
@@ -73,7 +80,7 @@ export function ExercisePicker({
       <div className="stack">
         <div className="search">
           <Icon name="search" size={18} />
-          <input className="input" placeholder="Rechercher (ex : développé, mollets…)" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input" placeholder="Rechercher (ex : tirage poitrine, leg curl…)" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="chips">
           <button className={`chip ${muscle === 'tous' ? 'active' : ''}`} onClick={() => setMuscle('tous')}>

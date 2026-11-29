@@ -4,6 +4,7 @@ import { HBars } from '../../components/charts.tsx'
 import { Empty, confirmDialog } from '../../components/ui.tsx'
 import { ActiveSession, ActiveSessionBanner } from './ActiveSession.tsx'
 import { RoutineEditor } from './RoutineEditor.tsx'
+import { SessionHistorySheet, SessionRow } from './SessionHistory.tsx'
 import { MUSCLE_LABEL, MUSCLE_ORDER } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
@@ -43,6 +44,8 @@ export function TrainingScreen() {
     return m
   }, [sessions])
 
+  const recent = useMemo(() => [...sessions].sort((a, b) => b.startedAt - a.startedAt).slice(0, 3), [sessions])
+
   const weekSets = useMemo(() => {
     const m = setsByMuscle(sessions, todayISO(), 7, custom)
     return MUSCLE_ORDER.filter((k) => k !== 'cardio' && (m.get(k) ?? 0) > 0).map((k) => ({ label: MUSCLE_LABEL[k], value: m.get(k) ?? 0 }))
@@ -57,9 +60,16 @@ export function TrainingScreen() {
             {routines.length} séance{routines.length > 1 ? 's' : ''} au programme
           </div>
         </div>
-        <button className="icon-btn filled" onClick={() => ui.push(<RoutineEditor />)} aria-label="Nouvelle séance">
-          <Icon name="plus" />
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          {sessions.length > 0 && (
+            <button className="icon-btn filled" onClick={() => ui.push(<SessionHistorySheet />)} aria-label="Séances passées">
+              <Icon name="clock" />
+            </button>
+          )}
+          <button className="icon-btn filled" onClick={() => ui.push(<RoutineEditor />)} aria-label="Nouvelle séance">
+            <Icon name="plus" />
+          </button>
+        </div>
       </div>
 
       <div className="stack">
@@ -122,6 +132,24 @@ export function TrainingScreen() {
         <button className="btn soft block" onClick={() => startRoutine(null)}>
           <Icon name="bolt" size={20} /> Séance libre
         </button>
+
+        {recent.length > 0 && (
+          <>
+            <div className="section-label">Dernières séances</div>
+            <div className="card flush list">
+              {recent.map((s) => (
+                <SessionRow key={s.id} s={s} custom={custom} showExercises />
+              ))}
+              <button className="list-item" onClick={() => ui.push(<SessionHistorySheet />)}>
+                <span className="icon-tile" style={{ width: 30, height: 30, borderRadius: 9 }}>
+                  <Icon name="list" size={18} />
+                </span>
+                <span className="title accent grow">Toutes mes séances ({sessions.length})</span>
+                <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+              </button>
+            </div>
+          </>
+        )}
 
         <div className="card">
           <div className="card-head">

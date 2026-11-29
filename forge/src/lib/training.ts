@@ -115,6 +115,34 @@ export function previousSets(sessions: Session[], exerciseId: string, before = I
   return pick(() => true)
 }
 
+/** Nom de séance sans le « · semaine 7 » des séances reprises du sheet du coach. */
+export function baseSessionName(name: string): string {
+  return name.replace(/\s*·\s*semaine\s*\d+\s*$/i, '').trim()
+}
+
+/** Famille d'une séance pour l'historique : sa séance du programme, sinon le jour du coach, sinon son nom. */
+export function sessionFamily(s: Pick<Session, 'routineId' | 'coachDay' | 'name'>, routines: { id: string; name: string; coachDay?: string }[]): string {
+  return (
+    routines.find((r) => r.id === s.routineId)?.name ??
+    (s.coachDay ? routines.find((r) => r.coachDay === s.coachDay)?.name : undefined) ??
+    baseSessionName(s.name)
+  )
+}
+
+/**
+ * La dernière fois qu'on a fait « cette séance » : même séance du programme, sinon même jour du coach
+ * (une séance à toi comptée pour lui), sinon même nom. Pour la revoir pendant la séance du jour.
+ */
+export function lastSessionLike(sessions: Session[], cur: Pick<Session, 'id' | 'routineId' | 'coachDay' | 'name' | 'startedAt'>): Session | null {
+  const before = sessions.filter((s) => s.id !== cur.id && s.startedAt < cur.startedAt && s.exercises.some((e) => e.sets.some((x) => x.done)))
+  const latest = (keep: (s: Session) => boolean) => before.filter(keep).sort((a, b) => b.startedAt - a.startedAt)[0] ?? null
+  return (
+    (cur.routineId ? latest((s) => s.routineId === cur.routineId) : null) ??
+    (cur.coachDay ? latest((s) => s.coachDay === cur.coachDay) : null) ??
+    latest((s) => baseSessionName(s.name).toLowerCase() === baseSessionName(cur.name).toLowerCase())
+  )
+}
+
 export function lastNoteFor(sessions: Session[], exerciseId: string, before = Infinity): { note: string; date: ISODate } | null {
   let best: { at: number; note: string; date: ISODate } | null = null
   for (const s of sessions) {

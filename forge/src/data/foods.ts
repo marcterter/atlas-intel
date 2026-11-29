@@ -1,5 +1,5 @@
 import type { Food, Portion } from '../lib/types.ts'
-import { normalize } from './exercises.ts'
+import { normalize, search } from '../lib/search.ts'
 
 /**
  * Base d'aliments courants (valeurs moyennes pour 100 g ou 100 ml, ordre de grandeur Ciqual).
@@ -27,6 +27,17 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Lardons fumés crus', 262, 15, 0, 22.5, 0, [['1 barquette', 100]]],
     ['Saucisse de Toulouse crue', 270, 15, 1, 23, 0, [['1 saucisse', 100]]],
     ['Gigot d’agneau cru', 160, 20, 0, 9, 0],
+    ['Jambon cru', 260, 27, 0.5, 16.5, 0, [['1 tranche', 20]]],
+    ['Bacon (tranches)', 135, 21, 0.8, 5.5, 0, [['1 tranche', 15]]],
+    ['Chorizo', 455, 24, 2, 39, 0, [['1 tranche', 5]]],
+    ['Bresaola (viande des Grisons)', 155, 32, 0.5, 2.8, 0, [['1 tranche', 10]]],
+    ['Merguez crue', 300, 15, 1, 26, 0, [['1 merguez', 50]]],
+    ['Côte de porc crue', 190, 20, 0, 12, 0, [['1 côte', 150]]],
+    ['Magret de canard cru', 300, 19, 0, 25, 0, [['1/2 magret', 175]]],
+    ['Nuggets de poulet', 260, 15, 18, 14, 1, [['1 nugget', 18]]],
+    ['Poulet pané (aiguillettes)', 230, 17, 15, 11, 1, [['1 portion', 150]]],
+    ['Cordon bleu', 240, 14, 15, 13.5, 0.8, [['1 cordon bleu', 100]]],
+    ['Steak végétal (soja)', 200, 17, 7, 11, 4, [['1 steak', 100]]],
   ],
   Poissons: [
     ['Saumon cru', 200, 20, 0, 13.4, 0, [['1 pavé', 125]]],
@@ -40,6 +51,11 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Maquereau cru', 193, 19, 0, 13, 0],
     ['Truite crue', 138, 20, 0, 6.5, 0],
     ['Surimi', 106, 8, 13, 2.5, 0, [['1 bâtonnet', 17]]],
+    ['Saumon cuit', 205, 25, 0, 11.5, 0, [['1 pavé', 120]]],
+    ['Thon frais (steak) cru', 110, 24.5, 0, 1.3, 0, [['1 steak', 150]]],
+    ['Moules cuites', 120, 20, 4, 3, 0, [['1 portion décortiquée', 150]]],
+    ['Calamars crus', 80, 16, 1, 1.3, 0],
+    ['Bâtonnets de poisson pané', 210, 12.5, 18, 9.5, 1, [['1 bâtonnet', 25]]],
   ],
   'Œufs & laitiers': [
     ['Œuf entier', 140, 12.7, 0.3, 9.8, 0, [['1 œuf moyen', 50], ['1 gros œuf', 60]]],
@@ -61,6 +77,12 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Boisson amande non sucrée', 13, 0.5, 0.1, 1.1, 0.3, [['1 verre', 200]], 'ml'],
     ['Boisson avoine', 44, 0.7, 6.5, 1.5, 0.8, [['1 verre', 200]], 'ml'],
     ['Boisson soja nature', 33, 3.3, 0.2, 1.9, 0.6, [['1 verre', 200]], 'ml'],
+    ['Omelette nature', 155, 11, 0.6, 12, 0, [['2 œufs', 110]]],
+    ['Yaourt protéiné 0 %', 55, 9.5, 3.6, 0.2, 0, [['1 pot', 160]]],
+    ['Yaourt aux fruits', 100, 3.5, 15, 2.6, 0.2, [['1 pot', 125]]],
+    ['Riz au lait', 125, 3.2, 20, 3.4, 0.2, [['1 pot', 100]]],
+    ['Crème dessert chocolat', 125, 3, 19, 4, 0.5, [['1 pot', 125]]],
+    ['Lait chocolaté', 75, 3.2, 11, 1.7, 0.5, [['1 verre', 250]], 'ml'],
   ],
   Fromages: [
     ['Emmental', 380, 28.5, 0, 29.5, 0, [['1 portion', 30], ['1 poignée râpé', 20]]],
@@ -70,6 +92,12 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Feta', 262, 15, 1, 22, 0, [['1 portion', 30]]],
     ['Camembert', 271, 20, 0.5, 21, 0, [['1 portion', 30]]],
     ['Chèvre frais', 200, 11, 3, 16, 0, [['1 portion', 30]]],
+    ['Cheddar', 405, 25, 0.5, 33.5, 0, [['1 tranche', 20]]],
+    ['Raclette', 350, 23, 0.5, 28.5, 0, [['1 tranche', 30]]],
+    ['Roquefort / bleu', 365, 20, 0.5, 31.5, 0, [['1 portion', 30]]],
+    ['Ricotta', 150, 8.5, 3.5, 11, 0],
+    ['Mascarpone', 420, 4.5, 4, 43, 0],
+    ['Fromage frais à tartiner (type Philadelphia)', 225, 5.5, 4, 21, 0, [['1 c. à soupe', 20]]],
   ],
   Féculents: [
     ['Riz blanc cru', 352, 7, 79, 0.6, 1.3, [['1 portion', 70]]],
@@ -96,6 +124,27 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Granola', 450, 9, 60, 18, 6, [['1 bol', 50]]],
     ['Corn flakes', 376, 7.5, 83, 0.9, 3, [['1 bol', 40]]],
     ['Galette de riz soufflé', 382, 8, 80, 2.8, 2.5, [['1 galette', 8]]],
+    ['Pomme de terre au four', 95, 2.5, 19.5, 0.1, 2.2, [['1 moyenne', 150]]],
+    ['Purée de pommes de terre maison', 95, 2, 12.5, 4, 1.5, [['1 portion', 200]]],
+    ['Pommes de terre sautées', 145, 2.4, 19, 6.3, 2.2, [['1 portion', 200]]],
+    ['Potatoes (quartiers au four)', 160, 2.5, 21, 7, 2.5, [['1 portion', 150]]],
+    ['Gaufre de pommes de terre surgelée', 185, 2.5, 23, 9, 2.3, [['1 gaufre', 57]]],
+    ['Patate douce cuite', 90, 2, 18, 0.2, 3.3, [['1 moyenne', 200]]],
+    ['Gnocchis', 155, 3.5, 33, 0.6, 1.5, [['1 portion', 200]]],
+    ['Semoule de blé cuite', 120, 4, 24, 0.5, 1.4],
+    ['Polenta crue', 360, 8, 76, 1.5, 3.5],
+    ['Pâtes fraîches crues', 275, 10.5, 52, 2.5, 2.2],
+    ['Nouilles de riz crues', 360, 6, 81, 0.6, 1.6],
+    ['Nouilles chinoises aux œufs crues', 370, 12.5, 70, 3, 3],
+    ['Lentilles corail crues', 340, 24, 50, 1.5, 11],
+    ['Maïzena (fécule de maïs)', 355, 0.3, 87, 0.1, 0.9, [['1 c. à soupe', 10]]],
+    ['Fécule de pomme de terre', 340, 0.1, 84, 0.1, 0.5, [['1 c. à soupe', 10]]],
+    ['Farine de blé T55', 345, 10, 71, 1.2, 3, [['1 c. à soupe', 10]]],
+    ['Farine complète', 330, 12, 61, 2, 9, [['1 c. à soupe', 10]]],
+    ['Farine d’avoine', 375, 13, 59, 7, 9.5, [['1 c. à soupe', 10]]],
+    ['Chapelure', 375, 12, 72, 3.5, 4.5, [['1 c. à soupe', 8]]],
+    ['Pâte à pizza crue', 250, 7, 47, 3.5, 2, [['1 pâte', 260]]],
+    ['Pâte feuilletée crue', 400, 5.5, 37, 25, 1.5, [['1 pâte', 230]]],
   ],
   'Pains & viennoiseries': [
     ['Baguette', 273, 9, 55, 1.3, 2.7, [['1/4 de baguette', 60], ['1 baguette', 250]]],
@@ -107,6 +156,19 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Biscottes', 402, 12, 72, 6.5, 4, [['1 biscotte', 9]]],
     ['Croissant', 414, 8, 45, 22, 2, [['1 croissant', 50]]],
     ['Pain au chocolat', 426, 7.5, 46, 23, 2.5, [['1 pain au chocolat', 65]]],
+    ['Pain burger (bun)', 275, 9, 49, 4.3, 2.5, [['1 pain', 75]]],
+    ['Pain burger brioché', 300, 8.5, 50, 7, 2, [['1 pain', 70]]],
+    ['Pain pita', 275, 9, 55, 1.2, 2.2, [['1 pita', 60]]],
+    ['Pain naan', 290, 8.5, 49, 6.5, 2, [['1 naan', 90]]],
+    ['Bagel', 260, 10, 50, 1.5, 2.5, [['1 bagel', 85]]],
+    ['Pain de seigle', 235, 7.5, 44, 1.5, 7, [['1 tranche', 35]]],
+    ['Brioche', 365, 8, 52, 13, 2, [['1 tranche', 30]]],
+    ['Pain au raisin', 300, 6, 44, 11, 2, [['1 pain au raisin', 110]]],
+    ['Pain d’épices', 330, 4, 74, 2, 2.5, [['1 tranche', 25]]],
+    ['Crêpe nature', 215, 7, 28, 8.5, 1, [['1 crêpe', 60]]],
+    ['Galette de sarrasin', 190, 6.5, 37, 1.3, 3.5, [['1 galette', 60]]],
+    ['Pancake', 230, 6.5, 33, 8, 1.2, [['1 pancake', 40]]],
+    ['Gaufre sucrée', 440, 6, 52, 23, 1.5, [['1 gaufre', 55]]],
   ],
   Légumineuses: [
     ['Lentilles vertes cuites', 111, 9, 14, 0.5, 7.5, [['1 assiette', 200]]],
@@ -140,6 +202,13 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Betterave cuite', 45, 1.7, 8, 0.2, 2, [['1 betterave', 100]]],
     ['Courge butternut', 41, 1, 8, 0.1, 2, [['1 portion', 200]]],
     ['Soupe de légumes', 35, 1, 5, 1, 1.2, [['1 bol', 300]]],
+    ['Ratatouille', 55, 1.2, 5, 3.2, 1.8, [['1 portion', 200]]],
+    ['Poêlée de légumes surgelée', 45, 1.8, 5, 1.6, 2.5, [['1 portion', 200]]],
+    ['Chou de Bruxelles cuit', 40, 3, 4.5, 0.5, 3],
+    ['Chou blanc ou rouge', 27, 1.3, 3.5, 0.2, 2.5],
+    ['Poireau cuit', 25, 1, 3.5, 0.3, 2],
+    ['Radis', 15, 0.8, 2, 0.1, 1.4],
+    ['Cornichons', 15, 0.7, 1.5, 0.3, 1.2, [['1 cornichon', 10]]],
   ],
   Fruits: [
     ['Banane', 92, 1.1, 20, 0.3, 2.2, [['1 banane', 120]]],
@@ -162,6 +231,10 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Abricots secs', 244, 3.4, 53, 0.5, 7, [['1 abricot', 8]]],
     ['Raisins secs', 300, 3, 69, 0.5, 4, [['1 poignée', 30]]],
     ['Compote sans sucre ajouté', 55, 0.3, 12.5, 0.1, 1.5, [['1 pot', 100]]],
+    ['Cerises', 60, 1, 13, 0.3, 1.5],
+    ['Citron', 30, 0.8, 4.5, 0.3, 2.5, [['1 citron', 100]]],
+    ['Pruneaux', 245, 2.5, 52, 0.5, 7, [['1 pruneau', 10]]],
+    ['Figues sèches', 255, 3.3, 54, 1, 10, [['1 figue', 20]]],
   ],
   Oléagineux: [
     ['Amandes', 609, 21, 8, 52, 12.5, [['1 poignée', 30]]],
@@ -173,11 +246,15 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Purée d’amandes', 635, 24, 6, 55, 10, [['1 c. à soupe', 15]]],
     ['Graines de chia', 450, 17, 8, 31, 34, [['1 c. à soupe', 12]]],
     ['Graines de courge', 593, 30, 5, 49, 6, [['1 c. à soupe', 10]]],
+    ['Pistaches', 600, 21, 17, 49, 10, [['1 poignée', 30]]],
+    ['Noix de coco râpée', 650, 7, 7, 62, 14, [['1 c. à soupe', 8]]],
+    ['Graines de lin', 530, 18, 2, 42, 27, [['1 c. à soupe', 10]]],
   ],
   'Matières grasses': [
     ['Huile d’olive', 900, 0, 0, 100, 0, [['1 c. à soupe', 13], ['1 c. à café', 5]]],
     ['Huile de colza', 900, 0, 0, 100, 0, [['1 c. à soupe', 13], ['1 c. à café', 5]]],
     ['Huile de coco', 900, 0, 0, 100, 0, [['1 c. à soupe', 13]]],
+    ['Lait de coco', 180, 1.7, 3, 18, 0, [['1 petite brique', 200]], 'ml'],
   ],
   'Sucré': [
     ['Sucre', 400, 0, 100, 0, 0, [['1 morceau', 5], ['1 c. à café', 5]]],
@@ -189,6 +266,18 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Chocolat au lait', 544, 7, 56, 32, 2, [['1 carré', 5]]],
     ['Biscuit sec type petit-beurre', 435, 7.5, 73, 12, 2.5, [['1 biscuit', 8]]],
     ['Glace vanille', 213, 3.5, 25, 11, 0, [['1 boule', 50]]],
+    ['Chocolat blanc', 550, 6, 58, 32.5, 0, [['1 carré', 5]]],
+    ['Cookie', 490, 5.5, 63, 23.5, 2.5, [['1 cookie', 15], ['1 gros cookie', 70]]],
+    ['Speculoos', 485, 5, 70, 20, 2, [['1 biscuit', 6]]],
+    ['Madeleine', 450, 6, 55, 22.5, 1, [['1 madeleine', 25]]],
+    ['Brownie', 430, 5.5, 54, 21, 2.5, [['1 part', 60]]],
+    ['Gâteau au chocolat', 410, 6, 47, 21.5, 2.5, [['1 part', 90]]],
+    ['Tarte aux pommes', 245, 3, 32, 11.5, 1.5, [['1 part', 120]]],
+    ['Éclair au chocolat', 265, 6, 31, 13, 1, [['1 éclair', 80]]],
+    ['Céréales au chocolat', 390, 8, 75, 4.5, 6.5, [['1 bol', 40]]],
+    ['Barre de céréales', 410, 6, 66, 12, 4.5, [['1 barre', 25]]],
+    ['Bonbons gélifiés', 345, 6.5, 77, 0.3, 0, [['1 poignée', 30]]],
+    ['Sorbet', 125, 0.3, 30, 0.2, 0.5, [['1 boule', 50]]],
   ],
   Sauces: [
     ['Ketchup', 106, 1.2, 25, 0.1, 0, [['1 c. à soupe', 15]]],
@@ -200,6 +289,14 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Pesto', 449, 5, 5, 45, 2, [['1 c. à soupe', 15]]],
     ['Vinaigrette', 435, 0.2, 3, 47, 0, [['1 c. à soupe', 15]]],
     ['Sauce barbecue', 169, 1, 40, 0.5, 0, [['1 c. à soupe', 15]]],
+    ['Sauce burger', 340, 1, 12, 32, 0.5, [['1 c. à soupe', 15]]],
+    ['Sauce samouraï / algérienne', 430, 1, 10, 43, 0.5, [['1 c. à soupe', 15]]],
+    ['Sauce blanche (kebab)', 280, 1.5, 6, 28, 0.2, [['1 c. à soupe', 15]]],
+    ['Sauce béchamel', 130, 3, 8, 9.5, 0.3],
+    ['Crème de vinaigre balsamique', 250, 0.5, 60, 0, 0, [['1 c. à soupe', 15]]],
+    ['Guacamole', 150, 1.8, 5, 13.5, 4.5, [['1 c. à soupe', 20]]],
+    ['Tzatziki', 110, 4, 4, 8.5, 0.3, [['1 c. à soupe', 20]]],
+    ['Tapenade', 300, 2, 4, 30, 3, [['1 c. à soupe', 15]]],
   ],
   Boissons: [
     ['Café noir', 2, 0.1, 0.3, 0, 0, [['1 tasse', 100], ['1 expresso', 30]], 'ml'],
@@ -209,6 +306,17 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Boisson énergisante', 45, 0, 11, 0, 0, [['1 canette', 250]], 'ml'],
     ['Bière blonde 5 %', 43, 0.4, 3.5, 0, 0, [['1 demi', 250], ['1 bouteille', 330]], 'ml'],
     ['Vin rouge', 82, 0.1, 2.6, 0, 0, [['1 verre', 125]], 'ml'],
+    ['Jus de pomme', 45, 0.1, 10.5, 0.1, 0.2, [['1 verre', 200]], 'ml'],
+    ['Smoothie', 55, 0.6, 12, 0.2, 1, [['1 verre', 250]], 'ml'],
+    ['Thé glacé', 30, 0, 7.3, 0, 0, [['1 canette', 330]], 'ml'],
+    ['Bière sans alcool', 25, 0.4, 5.5, 0, 0, [['1 demi', 250], ['1 canette', 330]], 'ml'],
+    ['Vin blanc', 75, 0.1, 1, 0, 0, [['1 verre', 125]], 'ml'],
+    ['Vin rosé', 72, 0.1, 1.5, 0, 0, [['1 verre', 125]], 'ml'],
+    ['Champagne', 80, 0.2, 1.5, 0, 0, [['1 coupe', 100]], 'ml'],
+    ['Spritz', 85, 0.1, 9, 0, 0, [['1 verre', 200]], 'ml'],
+    ['Cocktail type mojito', 85, 0, 10, 0, 0, [['1 verre', 250]], 'ml'],
+    ['Pastis', 270, 0, 3, 0, 0, [['1 dose (2 cl)', 20]], 'ml'],
+    ['Whisky / rhum / vodka', 230, 0, 0, 0, 0, [['1 verre (4 cl)', 40]], 'ml'],
   ],
   Compléments: [
     ['Whey protéine', 386, 75, 8, 6, 0, [['1 dose', 30]]],
@@ -227,6 +335,29 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Quiche lorraine', 272, 9, 18, 18, 1, [['1 part', 150]]],
     ['Sandwich jambon-beurre', 261, 11, 33, 9, 2, [['1 sandwich', 180]]],
     ['Chips', 539, 6, 50, 34, 4.5, [['1 petit paquet', 30], ['1 bol apéro', 50]]],
+    ['Pizza 4 fromages', 280, 12.5, 28, 13, 1.8, [['1/2 pizza', 200], ['1 pizza', 400]]],
+    ['Pizza reine (jambon, champignons)', 230, 11, 27, 8.5, 1.8, [['1/2 pizza', 200], ['1 pizza', 400]]],
+    ['Cheeseburger (fast-food)', 260, 13, 27, 11, 1.5, [['1 cheeseburger', 115]]],
+    ['Tacos français', 230, 10, 23, 11, 1.5, [['1 tacos M', 450], ['1 tacos L', 600]]],
+    ['Croque-monsieur', 265, 13, 23, 13, 1.5, [['1 croque', 150]]],
+    ['Panini jambon-fromage', 270, 12, 30, 11, 2, [['1 panini', 200]]],
+    ['Sandwich poulet crudités', 210, 11, 24, 7, 2, [['1 sandwich', 220]]],
+    ['Wrap poulet', 220, 11, 24, 8.5, 1.8, [['1 wrap', 200]]],
+    ['Hot-dog', 260, 9.5, 26, 13, 1.2, [['1 hot-dog', 150]]],
+    ['Croquettes de pommes de terre', 190, 3, 24, 9, 2, [['1 croquette', 25]]],
+    ['Poke bowl', 140, 7, 18, 4.5, 1.5, [['1 bowl', 450]]],
+    ['Salade César', 140, 9, 7, 8.5, 1.2, [['1 assiette', 350]]],
+    ['Taboulé', 150, 3.5, 20, 6, 2, [['1 portion', 200]]],
+    ['Salade de pâtes', 160, 5, 22, 5.8, 1.5, [['1 portion', 250]]],
+    ['Couscous (plat complet)', 140, 8, 14, 5.5, 2, [['1 assiette', 450]]],
+    ['Paella', 150, 8, 17, 5, 1, [['1 assiette', 400]]],
+    ['Chili con carne', 115, 8, 9, 4.5, 3, [['1 assiette', 350]]],
+    ['Hachis parmentier', 130, 7, 10, 6.8, 1.2, [['1 part', 300]]],
+    ['Gratin dauphinois', 140, 3, 12, 8.8, 1.2, [['1 part', 200]]],
+    ['Tartiflette', 190, 8, 12, 12, 1, [['1 assiette', 400]]],
+    ['Ramen', 90, 5, 11, 2.8, 0.8, [['1 bol', 600]]],
+    ['Pad thaï', 160, 7, 22, 4.8, 1.5, [['1 assiette', 400]]],
+    ['Burrito', 200, 9, 24, 7.5, 3, [['1 burrito', 300]]],
   ],
   // Au resto (asiatique, brasserie) et à l'apéro : des pièces faciles à compter, valeurs moyennes.
   'Resto & apéro': [
@@ -252,6 +383,15 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Rillettes', 430, 15, 0.5, 41, 0, [['1 tartine', 30]]],
     ['Saucisson sec', 410, 26, 2, 33.5, 0, [['3 rondelles', 20]]],
     ['Olives vertes', 145, 1, 1, 15, 3, [['1 poignée', 30]]],
+    ['Chirashi saumon', 150, 7, 22, 3.5, 0.5, [['1 bol', 400]]],
+    ['Tartare de bœuf préparé', 165, 19, 2, 9, 0.3, [['1 portion', 180]]],
+    ['Calamars frits (beignets)', 230, 11, 18, 12.5, 1, [['1 portion', 150]]],
+    ['Accras de morue', 240, 8, 20, 14, 1, [['1 accra', 15]]],
+    ['Crackers apéro', 480, 9, 63, 21, 3, [['1 poignée', 25]]],
+    ['Saucisse cocktail', 290, 12, 2, 26, 0, [['1 pièce', 10]]],
+    ['Feuilleté apéro', 330, 7, 30, 20, 1.5, [['1 pièce', 15]]],
+    ['Mousse au chocolat', 230, 5, 23, 13, 1.5, [['1 pot', 100]]],
+    ['Crème brûlée', 300, 4.5, 23, 21, 0, [['1 ramequin', 120]]],
   ],
 }
 
@@ -282,30 +422,173 @@ export const BASE_FOODS: Food[] = Object.entries(CATEGORIES).flatMap(([category,
 
 export const FOOD_CATEGORIES = Object.keys(CATEGORIES)
 
+/** Ce qu'on mange souvent remonte, sans écraser un nom qui correspond mieux. */
+export function usedBoost(n = 0): number {
+  return n > 0 ? Math.min(3.5, 1 + Math.log2(n)) : 0
+}
+
 const BASE_BY_ID = new Map(BASE_FOODS.map((f) => [f.id, f]))
 
 export function findBaseFood(id: string): Food | undefined {
   return BASE_BY_ID.get(id)
 }
 
-/** Recherche locale : tous les mots doivent apparaître (sans accents), les débuts de nom d'abord. */
-export function searchFoods(query: string, list: Food[], limit = 40): Food[] {
-  const q = normalize(query)
-  if (!q) return []
-  const words = q.split(' ')
-  const scored: { f: Food; score: number }[] = []
-  for (const f of list) {
-    const name = normalize(f.name)
-    const hay = `${name} ${normalize(f.brand ?? '')} ${normalize(f.category ?? '')}`
-    if (!words.every((w) => hay.includes(w))) continue
-    let score = 0
-    if (name.startsWith(q)) score += 100
-    else if (name.startsWith(words[0])) score += 50
-    if (name.split(' ').some((t) => t === words[0])) score += 20
-    score -= name.length / 10
-    if (f.source === 'perso' || f.source === 'recette') score += 15
-    scored.push({ f, score })
-  }
-  scored.sort((a, b) => b.score - a.score)
-  return scored.slice(0, limit).map((s) => s.f)
+/** Autres noms sous lesquels on cherche un aliment de la base (abréviations, marques connues, variantes). */
+const PATES = ['spaghetti', 'penne', 'tagliatelle', 'coquillettes', 'macaroni', 'fusilli', 'farfalle']
+const PDT = ['pdt', 'patate']
+const FOOD_ALIASES: Record<string, string[]> = {
+  'Pomme de terre crue': PDT,
+  'Pomme de terre cuite à l’eau': [...PDT, 'pommes vapeur', 'pommes de terre bouillies'],
+  'Pomme de terre au four': [...PDT, 'pomme au four'],
+  'Purée de pommes de terre maison': [...PDT, 'écrasé de pommes de terre'],
+  'Pommes de terre sautées': [...PDT, 'rissolées'],
+  'Potatoes (quartiers au four)': [...PDT, 'quartiers de pommes de terre'],
+  'Gaufre de pommes de terre surgelée': [...PDT, 'gaufre pdt'],
+  'Croquettes de pommes de terre': PDT,
+  'Patate douce crue': ['patate'],
+  'Patate douce cuite': ['patate'],
+  'Riz blanc cru': ['riz thaï', 'jasmin'],
+  'Riz blanc cuit': ['riz thaï', 'jasmin'],
+  'Pâtes crues': PATES,
+  'Pâtes cuites': PATES,
+  'Pâtes complètes crues': PATES,
+  'Pâtes complètes cuites': PATES,
+  'Pâtes fraîches crues': ['tagliatelle', 'ravioli'],
+  'Semoule de blé crue': ['couscous'],
+  'Semoule de blé cuite': ['couscous'],
+  'Crème de riz (poudre)': ['cream of rice'],
+  'Flocons d’avoine': ['avoine', 'porridge', 'oats'],
+  'Galette de riz soufflé': ['galette de riz', 'rice cake'],
+  'Maïzena (fécule de maïs)': ['maizena', 'amidon de maïs', 'cornflour'],
+  'Fécule de pomme de terre': ['amidon'],
+  'Farine de blé T55': ['farine blanche'],
+  'Baguette': ['pain blanc', 'tradition'],
+  'Pain de mie': ['toast'],
+  'Tortilla de blé': ['wrap'],
+  'Pain burger (bun)': ['bun', 'pain hamburger', 'pain à burger'],
+  'Pain burger brioché': ['bun', 'pain hamburger', 'pain à burger'],
+  'Gaufre sucrée': ['gaufre de liège', 'gaufre de bruxelles'],
+  'Œuf entier': ['oeuf dur', 'oeuf au plat', 'oeuf coque', 'egg'],
+  'Blanc d’œuf': ['blanc d’oeuf liquide', 'egg white'],
+  'Omelette nature': ['oeufs brouillés'],
+  'Yaourt à la grecque': ['yaourt grec'],
+  'Yaourt protéiné 0 %': ['hipro', 'skyr protéiné', 'dessert protéiné'],
+  'Fromage blanc 0 %': ['faisselle'],
+  'Lait chocolaté': ['cacolac', 'chocolat chaud', 'lait au chocolat'],
+  'Emmental': ['fromage râpé', 'gruyère'],
+  'Fromage frais à tartiner (type Philadelphia)': ['philadelphia', 'st moret', 'cream cheese', 'carré frais'],
+  'Steak haché 5 % MG cru': ['boeuf haché', 'viande hachée', 'steak 5'],
+  'Steak haché 15 % MG cru': ['boeuf haché', 'viande hachée', 'steak 15'],
+  'Steak haché 20 % MG cru': ['boeuf haché', 'viande hachée', 'steak 20'],
+  'Blanc de poulet cru': ['filet de poulet', 'escalope de poulet', 'aiguillettes de poulet', 'chicken'],
+  'Blanc de poulet cuit': ['filet de poulet', 'escalope de poulet', 'chicken'],
+  'Bœuf rumsteck cru': ['steak', 'pavé de boeuf'],
+  'Bœuf bavette crue': ['steak'],
+  'Jambon blanc découenné dégraissé': ['jambon cuit', 'jambon de paris'],
+  'Bresaola (viande des Grisons)': ['grisons'],
+  'Nuggets de poulet': ['chicken nuggets'],
+  'Poulet pané (aiguillettes)': ['tenders', 'poulet frit'],
+  'Steak végétal (soja)': ['galette végétale', 'steak soja', 'végétarien'],
+  'Cabillaud cru': ['poisson blanc', 'dos de cabillaud'],
+  'Colin (lieu) cru': ['poisson blanc', 'merlu'],
+  'Thon au naturel égoutté': ['thon en boîte'],
+  'Surimi': ['bâtonnets de crabe'],
+  'Crevettes cuites décortiquées': ['gambas'],
+  'Whey protéine': ['protéine en poudre', 'shaker', 'protein'],
+  'Whey isolat': ['protéine en poudre', 'isolate'],
+  'Barre protéinée': ['protein bar'],
+  'Courge butternut': ['potiron', 'citrouille', 'courge'],
+  'Salade verte': ['laitue', 'mâche', 'roquette'],
+  'Soupe de légumes': ['velouté', 'potage'],
+  'Beurre de cacahuète': ['peanut butter', 'beurre de cacahouète'],
+  'Cacahuètes grillées': ['cacahouètes'],
+  'Lait de coco': ['coco'],
+  'Noix de coco râpée': ['coco'],
+  'Pâte à tartiner chocolat-noisette': ['nutella'],
+  'Céréales au chocolat': ['chocapic', 'coco pops'],
+  'Bonbons gélifiés': ['haribo', 'bonbon'],
+  'Cookie': ['biscuit'],
+  'Speculoos': ['biscuit'],
+  'Glace vanille': ['crème glacée'],
+  'Soda type cola': ['coca', 'pepsi'],
+  'Soda zéro': ['coca zéro', 'light', 'pepsi max'],
+  'Boisson énergisante': ['red bull', 'monster', 'energy drink'],
+  'Bière blonde 5 %': ['pression', 'demi'],
+  'Café noir': ['expresso', 'espresso'],
+  'Thé glacé': ['ice tea'],
+  'Spritz': ['aperol'],
+  'Pastis': ['ricard', 'anisette'],
+  'Whisky / rhum / vodka': ['alcool fort', 'gin', 'tequila', 'cognac'],
+  'Cocktail type mojito': ['cocktail', 'caïpirinha', 'piña colada'],
+  'Sushis / makis': ['sushi', 'maki', 'japonais'],
+  'California roll': ['japonais', 'maki'],
+  'Sashimi de saumon': ['japonais'],
+  'Chirashi saumon': ['japonais'],
+  'Chips': ['apéro'],
+  'Burger (fast-food)': ['hamburger', 'big mac', 'whopper', 'mcdo'],
+  'Cheeseburger (fast-food)': ['hamburger', 'mcdo'],
+  'Kebab (sandwich)': ['döner', 'grec'],
+  'Tacos français': ['o tacos', 'otacos'],
+  'Croque-monsieur': ['croque'],
+  'Poke bowl': ['poké', 'bowl'],
+  'Couscous (plat complet)': ['couscous royal'],
+  'Pad thaï': ['thaï'],
+  'Burrito': ['mexicain'],
+  'Chili con carne': ['mexicain'],
+  'Taboulé': ['tabouleh'],
+  'Riz cantonais': ['riz frit', 'riz sauté'],
+  'Gyoza (ravioli japonais)': ['ravioli'],
+  'Escalope milanaise (panée)': ['escalope panée'],
+  'Sauce samouraï / algérienne': ['samourai', 'algérienne', 'sauce kebab'],
+  'Sauce blanche (kebab)': ['sauce kebab', 'sauce grecque'],
+  'Compote sans sucre ajouté': ['pom potes'],
+}
+
+/** Aliments de base les plus courants : un peu devant à la première recherche (avant tout historique). */
+const STAPLES = new Set([
+  'Riz blanc cru', 'Riz blanc cuit', 'Riz basmati cuit', 'Pâtes crues', 'Pâtes cuites', 'Pomme de terre cuite à l’eau',
+  'Flocons d’avoine', 'Pain complet', 'Baguette', 'Blanc de poulet cru', 'Blanc de poulet cuit', 'Steak haché 5 % MG cru',
+  'Œuf entier', 'Skyr nature', 'Fromage blanc 0 %', 'Lait demi-écrémé', 'Whey protéine', 'Banane', 'Pomme',
+  'Huile d’olive', 'Saumon cru', 'Thon au naturel égoutté', 'Brocoli cuit', 'Haricots verts cuits',
+])
+
+/** Mots qui désignent un rayon de la base (« fromage », « resto »…) : cherchés en second plan. */
+const CATEGORY_TERMS: Record<string, string> = {
+  Viandes: 'viande charcuterie',
+  Poissons: 'poisson fruits de mer',
+  'Œufs & laitiers': 'laitier laitage produit laitier',
+  Fromages: 'fromage',
+  Féculents: 'féculent',
+  'Pains & viennoiseries': 'pain viennoiserie boulangerie',
+  Légumineuses: 'légumineuse légume sec',
+  Légumes: 'légume',
+  Fruits: 'fruit',
+  Oléagineux: 'oléagineux fruits secs graines',
+  'Matières grasses': 'matière grasse',
+  Sucré: 'sucré dessert gâteau',
+  Sauces: 'sauce condiment',
+  Boissons: 'boisson',
+  Compléments: 'complément',
+  'Plats & snacks': 'plat snack fast food',
+  'Resto & apéro': 'resto restaurant apéro',
+}
+
+/**
+ * Recherche locale tolérante (pluriels, « de », fautes de frappe, synonymes) : les noms d'abord,
+ * puis le rayon ou la marque ; aliments perso, recettes et aliments déjà notés (`used`) un peu avant.
+ */
+export function searchFoods(query: string, list: Food[], limit = 40, used?: ReadonlyMap<string, number>): Food[] {
+  return search(
+    query,
+    list,
+    (f) => ({
+      name: f.name,
+      aliases: f.source === 'base' ? FOOD_ALIASES[f.name] : undefined,
+      context: [f.brand ?? '', f.category ? (CATEGORY_TERMS[f.category] ?? (f.source === 'base' ? '' : f.category)) : ''],
+    }),
+    {
+      limit,
+      boost: (f) => (f.source === 'perso' || f.source === 'recette' ? 1.5 : 0) + (f.source === 'base' && STAPLES.has(f.name) ? 1.5 : 0) + usedBoost(used?.get(f.id)),
+    },
+  )
 }

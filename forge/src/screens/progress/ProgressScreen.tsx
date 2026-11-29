@@ -4,13 +4,13 @@ import { HBars } from '../../components/charts.tsx'
 import { Icon } from '../../components/Icon.tsx'
 import { ExerciseProgress } from './ExerciseProgress.tsx'
 import { BilanTab } from './Bilan.tsx'
-import { SessionDetail } from '../training/SessionDetail.tsx'
+import { SessionMonths } from '../training/SessionHistory.tsx'
 import { findExercise, MUSCLE_LABEL, MUSCLE_ORDER } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
-import { exerciseHistory, sessionDurationMs, sessionTonnage, sessionWorkSets, setsByMuscle, tonnageByMuscle } from '../../lib/training.ts'
-import { fmt, fmtDuration, fmtKg, fmtTonnage } from '../../lib/format.ts'
-import { cap, monthLabel, relativeDay, todayISO } from '../../lib/date.ts'
+import { exerciseHistory, setsByMuscle, tonnageByMuscle } from '../../lib/training.ts'
+import { fmt, fmtKg, fmtTonnage } from '../../lib/format.ts'
+import { todayISO } from '../../lib/date.ts'
 import type { Muscle } from '../../lib/types.ts'
 
 type Tab = 'progres' | 'bilan' | 'historique'
@@ -138,15 +138,6 @@ function ProgressTab() {
 function HistoryTab() {
   const sessions = useStore((s) => s.sessions)
   const custom = useStore((s) => s.customExercises)
-  const groups = useMemo(() => {
-    const sorted = [...sessions].sort((a, b) => b.startedAt - a.startedAt)
-    const m = new Map<string, typeof sorted>()
-    for (const s of sorted) {
-      const k = monthLabel(s.date)
-      m.set(k, [...(m.get(k) ?? []), s])
-    }
-    return [...m.entries()]
-  }, [sessions])
   if (!sessions.length) {
     return (
       <div className="card">
@@ -154,29 +145,5 @@ function HistoryTab() {
       </div>
     )
   }
-  return (
-    <>
-      {groups.map(([month, list]) => (
-        <div key={month}>
-          <div className="section-label">
-            {month}
-          </div>
-          <div className="card flush list">
-            {list.map((s) => (
-              <button key={s.id} className="list-item" onClick={() => ui.push(<SessionDetail sessionId={s.id} />)}>
-                <div className="grow">
-                  <div className="title">{s.name}</div>
-                  <div className="meta">
-                    {cap(relativeDay(s.date))} · {fmtDuration(sessionDurationMs(s))} · {sessionWorkSets(s)} séries
-                  </div>
-                </div>
-                <div className="bold num small">{fmtTonnage(sessionTonnage(s, custom))}</div>
-                <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </>
-  )
+  return <SessionMonths sessions={sessions} custom={custom} showExercises />
 }
