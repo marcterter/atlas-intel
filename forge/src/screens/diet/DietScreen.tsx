@@ -7,7 +7,7 @@ import { DayTypeSwitch, useDayLabel } from './DayType.tsx'
 import { AddFood } from './AddFood.tsx'
 import { MacroBars, MacroDots, MacroSummary } from './components.tsx'
 import { openMacroDetail } from './MacroDetail.tsx'
-import { openEntry, removeEntryWithUndo } from './entryActions.tsx'
+import { copyFromYesterday, openEntry, removeEntryWithUndo } from './entryActions.tsx'
 import { RecipeEditor } from './Recipes.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets, getFood, isTrainingDay } from '../../store/selectors.ts'
@@ -29,7 +29,6 @@ export function DietScreen() {
   const targets = useStore((s) => s.targets)
   const foods = useStore((s) => s.foods)
   const recipes = useStore((s) => s.recipes)
-  const copyEntries = useStore((s) => s.copyEntries)
   const deleteEntries = useStore((s) => s.deleteEntries)
   const restoreEntries = useStore((s) => s.restoreEntries)
   const hapticsOn = useStore((s) => s.settings.haptics)
@@ -56,18 +55,6 @@ export function DietScreen() {
   const yesterday = useMemo(() => entries.filter((e) => e.date === addDays(date, -1)), [entries, date])
   const yesterdayCount = yesterday.length
 
-  // Copie d'hier (un repas ou toute la journée), annulable.
-  const copyFromYesterday = (meal: MealId | null) => {
-    const ids = copyEntries(addDays(date, -1), date, meal)
-    if (!ids.length) {
-      ui.toast('Rien à copier hier pour ce repas', 'info')
-      return
-    }
-    const n = ids.length
-    const where = meal ? ` · ${MEALS.find((m) => m.id === meal)?.label ?? ''}` : ''
-    ui.undo(`${n} aliment${n > 1 ? 's' : ''} copié${n > 1 ? 's' : ''} depuis la veille${where}`, () => deleteEntries(ids))
-  }
-
   const mealMenu = async (meal: MealId) => {
     const removed = dayEntries.filter((e) => e.meal === meal)
     const c = await menuDialog(MEALS.find((m) => m.id === meal)?.label ?? '', [
@@ -75,7 +62,7 @@ export function DietScreen() {
       { id: 'recipe', label: 'Enregistrer comme recette', icon: 'book' },
       ...(removed.length ? [{ id: 'clear', label: 'Vider ce repas', icon: 'trash', danger: true }] : []),
     ])
-    if (c === 'copy') copyFromYesterday(meal)
+    if (c === 'copy') copyFromYesterday(date, meal)
     if (c === 'recipe') {
       const ingredients = dayEntries
         .filter((e) => e.meal === meal && e.foodId && e.grams > 0)
@@ -157,7 +144,7 @@ export function DietScreen() {
         {dayEntries.length === 0 && yesterdayCount > 0 && (
           <button
             className="btn soft block"
-            onClick={() => copyFromYesterday(null)}
+            onClick={() => copyFromYesterday(date, null)}
           >
             <Icon name="copy" size={18} /> Reprendre la journée de la veille
           </button>
@@ -194,7 +181,7 @@ export function DietScreen() {
                 </button>
               </div>
               {again.length > 0 && (
-                <button className="meal-again" onClick={() => copyFromYesterday(m.id)}>
+                <button className="meal-again" onClick={() => copyFromYesterday(date, m.id)}>
                   <Icon name="copy" size={16} />
                   <span className="grow ellipsis">
                     Comme hier · {again.length} aliment{again.length > 1 ? 's' : ''}
@@ -210,7 +197,8 @@ export function DietScreen() {
                       {e.name}
                     </div>
                     <div className="faint small ellipsis">
-                      {[e.brand, e.portionLabel ?? (e.grams ? `${fmt(e.grams)} g` : 'ajout rapide')].filter(Boolean).join(' · ')}
+                      {/* Estimation de l'agent : les grammes d'abord (« 330 g · estimé par l’agent »), pour voir ce qu'il a compté. */}
+                      {(!e.foodId && e.grams > 0 ? [e.brand, `${fmt(e.grams)} g`, e.portionLabel] : [e.brand, e.portionLabel ?? (e.grams ? `${fmt(e.grams)} g` : 'ajout rapide')]).filter(Boolean).join(' · ')}
                       {macrosLookIncomplete(e.n) && <span style={{ color: 'var(--warn)' }}> · ⚠ macros à vérifier</span>}
                     </div>
                   </div>

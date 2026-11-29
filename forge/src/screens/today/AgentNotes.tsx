@@ -227,14 +227,14 @@ export function NoteEditor({
 
         {draft.kind === "repas" ? (
           <>
-            <div className="chips">
+            <div className="chips fit">
               {MEALS.map((m) => (
                 <button
                   key={m.id}
                   className={`chip ${draft.meal === m.id ? "active" : ""}`}
                   onClick={() => setDraft({ ...draft, meal: m.id })}
                 >
-                  {m.label}
+                  {m.short}
                 </button>
               ))}
             </div>

@@ -7,12 +7,14 @@ import { CustomFoodForm, QuickAdd } from './CustomFood.tsx'
 import { RecipeEditor } from './Recipes.tsx'
 import { NoteEditor } from '../today/AgentNotes.tsx'
 import { MacroDots } from './components.tsx'
+import { copyFromYesterday } from './entryActions.tsx'
 import { BASE_FOODS, FOOD_CATEGORIES, searchFoods } from '../../data/foods.ts'
 import { useStore } from '../../store/store.ts'
 import { getFood, usePersoFoods } from '../../store/selectors.ts'
 import { ui } from '../../store/ui.ts'
-import { MEALS, MEAL_LABEL, scaleNutrients } from '../../lib/nutrition.ts'
+import { MEALS, MEAL_LABEL, mealRecents, scaleNutrients, sumNutrients } from '../../lib/nutrition.ts'
 import { searchOff } from '../../lib/off.ts'
+import { addDays } from '../../lib/date.ts'
 import { fmt } from '../../lib/format.ts'
 import { haptic } from '../../lib/device.ts'
 import type { Food, ISODate, MealId } from '../../lib/types.ts'
@@ -86,6 +88,15 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
     return m
   }, [entries, favorites])
 
+  // Repas vide aujourd'hui mais pris la veille : le reprendre d'un geste (pas en choix d'ingrédient).
+  const again = useMemo(() => {
+    if (onPick || entries.some((e) => e.date === date && e.meal === meal)) return []
+    const y = addDays(date, -1)
+    return entries.filter((e) => e.date === y && e.meal === meal)
+  }, [onPick, entries, date, meal])
+  // Récents : d'abord ce qu'il prend à ce repas (le choix d'ingrédient garde l'ordre simple).
+  const recentIds = useMemo(() => (onPick ? recents : mealRecents(entries, recents, meal, date)), [onPick, entries, recents, meal, date])
+
   const all = useMemo(() => [...perso, ...Object.values(foods).filter((f) => f.source === 'off'), ...BASE_FOODS], [perso, foods])
   const local = useMemo(() => (q.trim() ? searchFoods(q, all, 30, uses) : []), [q, all, uses])
 
@@ -121,10 +132,10 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
     <Sheet title={title ?? `Ajouter · ${MEAL_LABEL[meal]}`} closeIcon="x">
       <div className="stack">
         {!onPick && (
-          <div className="chips">
+          <div className="chips fit">
             {MEALS.map((m) => (
               <button key={m.id} className={`chip ${meal === m.id ? 'active' : ''}`} onClick={() => setMeal(m.id)}>
-                {m.label}
+                {m.short}
               </button>
             ))}
           </div>
@@ -141,26 +152,36 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
 
         {!onPick && !q && (
           <>
+            {again.length > 0 && (
+              // La fenêtre reste ouverte : il ajoute ensuite ce qui change avec les « + ».
+              <button className="meal-again" style={{ width: '100%', margin: 0 }} onClick={() => copyFromYesterday(date, meal)}>
+                <Icon name="copy" size={16} />
+                <span className="grow ellipsis">
+                  Comme hier · {again.length} aliment{again.length > 1 ? 's' : ''}
+                </span>
+                <b className="num">{fmt(sumNutrients(again.map((e) => e.n)).kcal)} kcal</b>
+              </button>
+            )}
             <div className="grid-2">
               <button className="btn soft small" onClick={() => ui.push(<QuickAdd date={date} meal={meal} />)}>
                 <Icon name="bolt" size={18} /> Ajout rapide
               </button>
+              <button className="btn soft small" onClick={() => ui.push(<NoteEditor kind="repas" date={date} meal={meal} />)}>
+                <Icon name="camera" size={18} /> Photo du repas
+              </button>
               <button className="btn soft small" onClick={() => ui.push(<CustomFoodForm onSaved={open} />)}>
-                <Icon name="plus" size={18} /> Créer un aliment
+                <Icon name="plus" size={18} /> Nouvel aliment
+              </button>
+              <button className="btn soft small" onClick={() => ui.push(<RecipeEditor />)}>
+                <Icon name="book" size={18} /> Nouvelle recette
               </button>
             </div>
-            <button className="btn soft small block" onClick={() => ui.push(<RecipeEditor />)}>
-              <Icon name="book" size={18} /> Créer une recette à partir d’aliments
-            </button>
-            <button className="btn soft small block" onClick={() => ui.push(<NoteEditor kind="repas" date={date} meal={meal} />)}>
-              <Icon name="camera" size={18} /> Photo du repas · analysée cette nuit
-            </button>
           </>
         )}
 
         {q.trim() ? (
           <>
-            {local.length > 0 && <FoodList foods={local} onOpen={open} />}
+            {local.length > 0 && <FoodList foods={local} onOpen={open} quick={quick} quickIf={(f) => lastQty.has(f.id)} />}
             <div className="section-label" style={{ marginTop: 8 }}>
               <span>Produits du commerce</span>
               {remoteState === 'loading' && <Spinner />}
@@ -194,8 +215,8 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
             {tab === 'recents' &&
               (recents.length ? (
                 <>
-                  <FoodList foods={list(recents).slice(0, 40)} onOpen={open} quick={quick} />
-                  {quick && <div className="faint tiny">« + » ajoute la même quantité que la dernière fois, sans ouvrir la fiche.</div>}
+                  <FoodList foods={list(recentIds).slice(0, 40)} onOpen={open} quick={quick} />
+                  {quick && recents.length < 10 && <div className="faint tiny">« + » ajoute la même quantité que la dernière fois, sans ouvrir la fiche.</div>}
                 </>
               ) : (
                 <div className="faint small">Tes aliments récents apparaîtront ici.</div>
@@ -204,14 +225,17 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
               (favorites.length ? <FoodList foods={list(favorites)} onOpen={open} quick={quick} /> : <div className="faint small">Touche l'étoile d'un aliment pour l'ajouter à tes favoris.</div>)}
             {tab === 'perso' && (
               <>
-                <div className="grid-2">
-                  <button className="btn soft small" onClick={() => ui.push(<RecipeEditor />)}>
-                    <Icon name="book" size={18} /> Nouvelle recette
-                  </button>
-                  <button className="btn soft small" onClick={() => ui.push(<CustomFoodForm onSaved={open} />)}>
-                    <Icon name="plus" size={18} /> Nouvel aliment
-                  </button>
-                </div>
+                {onPick && (
+                  // En choix d'ingrédient, la grille du haut est cachée : créer l'ingrédient à la volée se fait ici.
+                  <div className="grid-2">
+                    <button className="btn soft small" onClick={() => ui.push(<RecipeEditor />)}>
+                      <Icon name="book" size={18} /> Nouvelle recette
+                    </button>
+                    <button className="btn soft small" onClick={() => ui.push(<CustomFoodForm onSaved={open} />)}>
+                      <Icon name="plus" size={18} /> Nouvel aliment
+                    </button>
+                  </div>
+                )}
                 {perso.length ? <FoodList foods={perso} onOpen={open} quick={quick} /> : <div className="faint small">Tes recettes et aliments créés apparaîtront ici.</div>}
               </>
             )}
@@ -234,12 +258,14 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
   )
 }
 
-function FoodList({ foods, onOpen, quick }: { foods: Food[]; onOpen: (f: Food) => void; quick?: Quick }) {
+function FoodList({ foods, onOpen, quick, quickIf }: { foods: Food[]; onOpen: (f: Food) => void; quick?: Quick; quickIf?: (f: Food) => boolean }) {
   return (
     <div className="card flush list">
       {foods.map((f) => {
         const portion = f.portions?.[0]
-        const q = quick?.qty(f)
+        // « + » seulement pour les aliments qui le permettent (en recherche : ceux déjà notés, avec leur dernière quantité).
+        const qk = quick && (!quickIf || quickIf(f)) ? quick : undefined
+        const q = qk?.qty(f)
         const grams = q ? q.grams : portion?.grams
         const n = grams != null ? scaleNutrients(f.per100, grams) : f.per100
         const amount = q ? q.label : portion ? portion.label : `100 ${f.unit}`
@@ -256,7 +282,7 @@ function FoodList({ foods, onOpen, quick }: { foods: Food[]; onOpen: (f: Food) =
             </div>
           </>
         )
-        if (!quick)
+        if (!qk)
           return (
             <button key={f.id} className="list-item" onClick={() => onOpen(f)}>
               {body}
@@ -267,7 +293,7 @@ function FoodList({ foods, onOpen, quick }: { foods: Food[]; onOpen: (f: Food) =
             <button className="quick-main" onClick={() => onOpen(f)}>
               {body}
             </button>
-            <button className="quick-add" onClick={() => quick.add(f)} aria-label={`Ajouter ${f.name} · ${amount}`}>
+            <button className="quick-add" onClick={() => qk.add(f)} aria-label={`Ajouter ${f.name} · ${amount}`}>
               <span>
                 <Icon name="plus" size={18} stroke={2.6} />
               </span>

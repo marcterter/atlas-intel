@@ -200,10 +200,10 @@ export function FoodDetail({
             <div className="section-label" style={{ marginTop: 6 }}>
               Repas
             </div>
-            <div className="chips">
+            <div className="chips fit">
               {MEALS.map((m) => (
                 <button key={m.id} className={`chip ${meal === m.id ? 'active' : ''}`} onClick={() => setMeal(m.id)}>
-                  {m.label}
+                  {m.short}
                 </button>
               ))}
             </div>

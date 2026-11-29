@@ -1,4 +1,5 @@
 import type { Activity, FoodEntry, Goal, ISODate, MacroTargets, MealId, Nutrients, Profile, Recipe, Targets } from './types.ts'
+import { addDays } from './date.ts'
 
 export const ACTIVITY: Record<Activity, { label: string; hint: string; factor: number }> = {
   sedentaire: { label: 'Sédentaire', hint: 'Bureau, peu de marche', factor: 1.2 },
@@ -140,6 +141,34 @@ export function scaleNutrients(per100: Nutrients, grams: number): Nutrients {
     fat: per100.fat * k,
     fiber: (per100.fiber ?? 0) * k,
   }
+}
+
+/** Valeurs notées pour `from` g ramenées à `to` g (correction de quantité). Sans quantité de départ : inchangées. */
+export function rescale(n: Nutrients, from: number, to: number): Nutrients {
+  if (!(from > 0) || !(to >= 0)) return { ...n, fiber: n.fiber ?? 0 }
+  const k = to / from
+  return { kcal: n.kcal * k, protein: n.protein * k, carbs: n.carbs * k, fat: n.fat * k, fiber: (n.fiber ?? 0) * k }
+}
+
+/** Kcal qui suivent des macros corrigées : celles de départ + 4/4/9 × l'écart. L'écart d'étiquette (le ⚠) reste le même. */
+export function followKcal(base: Nutrients, m: Pick<Nutrients, 'protein' | 'carbs' | 'fat'>): number {
+  return Math.max(0, base.kcal + (m.protein - base.protein) * 4 + (m.carbs - base.carbs) * 4 + (m.fat - base.fat) * 9)
+}
+
+/**
+ * Récents pour un repas : d'abord les aliments notés à ce repas ces 14 derniers jours (copies « Comme hier »
+ * comprises), du plus souvent pris au moins souvent puis du plus récent, ensuite les autres récents dans leur ordre.
+ */
+export function mealRecents(entries: FoodEntry[], recents: string[], meal: MealId, date: ISODate): string[] {
+  const since = addDays(date, -13)
+  const seen = new Map<string, { uses: number; at: number }>()
+  for (const e of entries) {
+    if (!e.foodId || e.meal !== meal || e.date < since || e.date > date) continue
+    const o = seen.get(e.foodId)
+    seen.set(e.foodId, { uses: (o?.uses ?? 0) + 1, at: Math.max(o?.at ?? 0, e.createdAt) })
+  }
+  const first = [...seen.entries()].sort((a, b) => b[1].uses - a[1].uses || b[1].at - a[1].at).map(([id]) => id)
+  return [...new Set([...first, ...recents])].slice(0, 40)
 }
 
 export function addNutrients(a: Nutrients, b: Nutrients): Nutrients {

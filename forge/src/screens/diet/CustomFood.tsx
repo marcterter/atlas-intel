@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Sheet, Field, NumInput, Segmented, confirmDialog } from '../../components/ui.tsx'
+import { Icon } from '../../components/Icon.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { uid } from '../../lib/id.ts'
 import { fmt } from '../../lib/format.ts'
-import { MEALS, MEAL_LABEL } from '../../lib/nutrition.ts'
+import { AGENT_PORTION, MEALS, MEAL_LABEL, ZERO, followKcal, rescale } from '../../lib/nutrition.ts'
 import { QUICK_PRESETS } from '../../data/foods.ts'
-import type { Food, ISODate, MealId } from '../../lib/types.ts'
+import type { Food, ISODate, MealId, Nutrients } from '../../lib/types.ts'
 
 /** Création / modification d'un aliment perso (ex : produit introuvable au scan). */
 export function CustomFoodForm({
@@ -131,96 +132,172 @@ export function CustomFoodForm({
   )
 }
 
-/** Ajout rapide : juste des kcal / macros (restaurant, repas estimé). */
-export function QuickAdd({ date, meal: initialMeal }: { date: ISODate; meal: MealId }) {
+const r1 = (x: number | undefined) => Math.round((x ?? 0) * 10) / 10
+
+/**
+ * Ajout rapide : juste des kcal / macros (restaurant, repas estimé). Avec `entryId` : corrige un aliment noté
+ * sans fiche (estimation de l'agent de nuit, ajout rapide, aliment supprimé depuis).
+ */
+export function QuickAdd({ date, meal: initialMeal, entryId }: { date: ISODate; meal: MealId; entryId?: string }) {
   const addEntry = useStore((s) => s.addEntry)
-  const [name, setName] = useState('')
-  const [meal, setMeal] = useState<MealId>(initialMeal)
+  const updateEntry = useStore((s) => s.updateEntry)
+  const entry = useStore((s) => (entryId ? s.entries.find((e) => e.id === entryId) : undefined))
+  // Valeurs d'origine, figées à l'ouverture : les kcal et la quantité se mesurent depuis elles.
+  const [orig] = useState(entry)
+  const start = orig ? { kcal: orig.n.kcal, protein: r1(orig.n.protein), carbs: r1(orig.n.carbs), fat: r1(orig.n.fat), fiber: r1(orig.n.fiber) } : ZERO
+  const hasQty = !!orig && orig.grams > 0
+  const [name, setName] = useState(orig?.name ?? '')
+  const [meal, setMeal] = useState<MealId>(orig?.meal ?? initialMeal)
+  const [grams, setGrams] = useState<number | null>(orig && orig.grams > 0 ? orig.grams : null)
+  // Kcal saisies à la main (null : elles suivent les macros).
   const [kcal, setKcal] = useState<number | null>(null)
-  const [protein, setProtein] = useState<number | null>(null)
-  const [carbs, setCarbs] = useState<number | null>(null)
-  const [fat, setFat] = useState<number | null>(null)
-  const [fiber, setFiber] = useState<number | null>(null)
-  const computed = kcal ?? Math.round((protein ?? 0) * 4 + (carbs ?? 0) * 4 + (fat ?? 0) * 9)
-  const valid = computed > 0
+  const [kcalOwn, setKcalOwn] = useState(false)
+  const [protein, setProtein] = useState<number | null>(orig ? start.protein : null)
+  const [carbs, setCarbs] = useState<number | null>(orig ? start.carbs : null)
+  const [fat, setFat] = useState<number | null>(orig ? start.fat : null)
+  const [fiber, setFiber] = useState<number | null>(orig && orig.n.fiber != null ? r1(orig.n.fiber) : null)
+  // Les kcal suivent les macros depuis cette base (+ 4/4/9 × l'écart) : l'écart d'étiquette, que vérifie le ⚠, est gardé.
+  const [base, setBase] = useState<Nutrients>(start)
+  // Valeurs d'où repart un changement de quantité (jamais d'un chiffre en cours de frappe) ; null : à reprendre.
+  const anchor = useRef<{ grams: number; n: Nutrients } | null>(null)
+  const auto = Math.round(followKcal(base, { protein: protein ?? 0, carbs: carbs ?? 0, fat: fat ?? 0 }))
+  const computed = kcal ?? auto
+  const valid = orig ? !hasQty || (grams ?? 0) > 0 : computed > 0
+  const n: Nutrients = { kcal: computed, protein: protein ?? 0, carbs: carbs ?? 0, fat: fat ?? 0, fiber: fiber ?? 0 }
+
+  const edited = (set: (v: number | null) => void) => (v: number | null) => {
+    anchor.current = null
+    set(v)
+  }
+  // Nouvelle quantité : les cinq valeurs suivent, en proportion.
+  const changeGrams = (g: number | null) => {
+    const a = anchor.current ?? (anchor.current = { grams: grams ?? 0, n })
+    setGrams(g)
+    if (g == null || !(g > 0) || !(a.grams > 0)) return
+    const s = rescale(a.n, a.grams, g)
+    const next = { kcal: s.kcal, protein: r1(s.protein), carbs: r1(s.carbs), fat: r1(s.fat), fiber: r1(s.fiber) }
+    setProtein(next.protein)
+    setCarbs(next.carbs)
+    setFat(next.fat)
+    setFiber(fiber == null ? null : next.fiber)
+    setBase(next)
+    if (kcalOwn) setKcal(Math.round(s.kcal))
+  }
+
+  const save = () => {
+    if (!orig) {
+      addEntry({ date, meal, foodId: null, name: name.trim() || 'Ajout rapide', grams: 0, n })
+      ui.pop()
+      ui.toast(`Ajouté · ${MEAL_LABEL[meal]}`, 'ok')
+      return
+    }
+    const qty = hasQty ? (grams ?? 0) : 0
+    // Quantité corrigée : « 3 pancakes » ne vaut plus, la ligne montrera les grammes (l'étiquette de l'agent reste).
+    const portionLabel = hasQty && qty !== orig.grams && orig.portionLabel !== AGENT_PORTION ? undefined : orig.portionLabel
+    updateEntry(orig.id, { name: name.trim() || orig.name, meal, grams: qty, portionLabel, n })
+    ui.pop()
+    ui.toast('Modifié', 'ok')
+  }
+
+  const remove = () => {
+    const e = entry ?? orig
+    if (!e) return
+    useStore.getState().deleteEntry(e.id)
+    ui.undo(`Aliment retiré · ${e.name}`, () => useStore.getState().restoreEntries([e]))
+    ui.pop()
+  }
+
   return (
     <Sheet
-      title="Ajout rapide"
+      title={orig ? 'Modifier' : 'Ajout rapide'}
       closeIcon="x"
       footer={
-        <button
-          className="btn block"
-          disabled={!valid}
-          onClick={() => {
-            addEntry({
-              date,
-              meal,
-              foodId: null,
-              name: name.trim() || 'Ajout rapide',
-              grams: 0,
-              n: { kcal: computed, protein: protein ?? 0, carbs: carbs ?? 0, fat: fat ?? 0, fiber: fiber ?? 0 },
-            })
-            ui.pop()
-            ui.toast(`Ajouté · ${MEAL_LABEL[meal]}`, 'ok')
-          }}
-        >
-          Ajouter · {fmt(computed)} kcal
-        </button>
+        orig ? (
+          <>
+            <button className="btn danger" onClick={remove} aria-label="Supprimer">
+              <Icon name="trash" size={20} />
+            </button>
+            <button className="btn grow" disabled={!valid} onClick={save}>
+              Enregistrer
+            </button>
+          </>
+        ) : (
+          <button className="btn block" disabled={!valid} onClick={save}>
+            Ajouter · {fmt(computed)} kcal
+          </button>
+        )
       }
     >
       <div className="stack">
-        <div>
-          <div className="section-label" style={{ marginTop: 0 }}>
-            Repères (à ajuster)
+        {!orig && (
+          <div>
+            <div className="section-label" style={{ marginTop: 0 }}>
+              Repères (à ajuster)
+            </div>
+            <div className="chips">
+              {QUICK_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  className={`chip ${name === p.label ? 'active' : ''}`}
+                  onClick={() => {
+                    setName(p.label)
+                    setKcal(p.kcal)
+                    setProtein(p.protein)
+                    setCarbs(p.carbs)
+                    setFat(p.fat)
+                  }}
+                >
+                  {p.label} · {fmt(p.kcal)}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="chips">
-            {QUICK_PRESETS.map((p) => (
-              <button
-                key={p.label}
-                className={`chip ${name === p.label ? 'active' : ''}`}
-                onClick={() => {
-                  setName(p.label)
-                  setKcal(p.kcal)
-                  setProtein(p.protein)
-                  setCarbs(p.carbs)
-                  setFat(p.fat)
-                }}
-              >
-                {p.label} · {fmt(p.kcal)}
-              </button>
-            ))}
-          </div>
-        </div>
+        )}
+        {hasQty && (
+          <Field label="Quantité (g)">
+            <NumInput value={grams} onChange={changeGrams} />
+          </Field>
+        )}
         <Field label="Libellé">
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="ex : Burger + frites au resto" />
         </Field>
         <div className="grid-2">
           <Field label="Kcal">
-            <NumInput value={kcal} onChange={setKcal} placeholder={computed ? String(computed) : ''} />
+            <NumInput
+              value={orig && !kcalOwn ? auto : kcal}
+              onChange={(v) => {
+                anchor.current = null
+                setKcalOwn(true)
+                setKcal(v)
+              }}
+              placeholder={auto ? String(auto) : ''}
+            />
           </Field>
           <Field label="Protéines (g)">
-            <NumInput value={protein} onChange={setProtein} />
+            <NumInput value={protein} onChange={edited(setProtein)} />
           </Field>
           <Field label="Glucides (g)">
-            <NumInput value={carbs} onChange={setCarbs} />
+            <NumInput value={carbs} onChange={edited(setCarbs)} />
           </Field>
           <Field label="Lipides (g)">
-            <NumInput value={fat} onChange={setFat} />
+            <NumInput value={fat} onChange={edited(setFat)} />
           </Field>
           <Field label="Fibres (g)">
-            <NumInput value={fiber} onChange={setFiber} />
+            <NumInput value={fiber} onChange={edited(setFiber)} />
           </Field>
         </div>
-        <div className="chips">
+        <div className="chips fit">
           {MEALS.map((m) => (
             <button key={m.id} className={`chip ${meal === m.id ? 'active' : ''}`} onClick={() => setMeal(m.id)}>
-              {m.label}
+              {m.short}
             </button>
           ))}
         </div>
-        <div className="faint small">
-          Sans kcal, elles sont calculées depuis les macros (4/4/9). Au resto, une estimation vaut mieux qu’un repas vide : pour le détail, cherche « resto » dans les aliments (sushi, nem, brochette, rillettes…) et compte les pièces.
-        </div>
+        {!orig && (
+          <div className="faint small">
+            Sans kcal, elles sont calculées depuis les macros (4/4/9). Au resto, une estimation vaut mieux qu’un repas vide : pour le détail, cherche « resto » dans les aliments (sushi, nem, brochette, rillettes…) et compte les pièces.
+          </div>
+        )}
       </div>
     </Sheet>
   )
