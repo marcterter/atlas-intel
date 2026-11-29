@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lastSetAt, suggestedEnd } from '../src/lib/sessionOps.ts'
+import { lastSetAt, nextSetAfter, suggestedEnd } from '../src/lib/sessionOps.ts'
 import type { Session, SetEntry } from '../src/lib/types.ts'
 
 const t0 = new Date('2026-11-23T12:00:00').getTime()
@@ -27,4 +27,33 @@ test('séance oubliée : fin proposée 5 min après la dernière série', () => 
   assert.equal(suggestedEnd(session, min(513)), min(75))
   // Séance sans heure de série (reprise du sheet du coach) : rien.
   assert.equal(suggestedEnd({ ...session, exercises: [{ ...session.exercises[0], sets: [set(undefined)] }] }, min(513)), null)
+})
+
+test('dernière série validée : plus rien après, donc pas de chrono de repos', () => {
+  const done = (id: string, ok = true): SetEntry => ({ ...set(min(10), ok), id })
+  const s: Session = {
+    ...session,
+    exercises: [
+      { uid: 'a', exerciseId: 'x', sets: [done('a1'), done('a2')], restSec: 120, superset: null },
+      { uid: 'b', exerciseId: 'y', sets: [done('b1'), done('b2')], restSec: 120, superset: null },
+    ],
+  }
+  assert.equal(nextSetAfter(s, 'b'), null)
+  assert.equal(nextSetAfter(s, 'a'), null)
+  // Une série en attente, même sur un exercice d'avant : il reste quelque chose.
+  const pending: Session = { ...s, exercises: [{ ...s.exercises[0], sets: [done('a1'), done('a2', false)] }, s.exercises[1]] }
+  assert.deepEqual(nextSetAfter(pending, 'b'), { ex: pending.exercises[0], index: 1 })
+  // Superset A/B : la dernière série validée est celle de B.
+  const ss: Session = {
+    ...session,
+    exercises: [
+      { uid: 'c', exerciseId: 'x', sets: [done('c1'), done('c2')], restSec: 90, superset: 'g' },
+      { uid: 'd', exerciseId: 'y', sets: [done('d1'), done('d2', false)], restSec: 90, superset: 'g' },
+    ],
+  }
+  assert.deepEqual(nextSetAfter(ss, 'c'), { ex: ss.exercises[1], index: 1 })
+  assert.deepEqual(nextSetAfter(ss, 'd'), { ex: ss.exercises[1], index: 1 })
+  const ssDone: Session = { ...ss, exercises: [ss.exercises[0], { ...ss.exercises[1], sets: [done('d1'), done('d2')] }] }
+  assert.equal(nextSetAfter(ssDone, 'd'), null)
+  assert.equal(nextSetAfter(ssDone, 'c'), null)
 })

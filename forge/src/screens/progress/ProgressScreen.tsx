@@ -4,7 +4,7 @@ import { HBars } from '../../components/charts.tsx'
 import { Icon } from '../../components/Icon.tsx'
 import { ExerciseProgress } from './ExerciseProgress.tsx'
 import { BilanTab } from './Bilan.tsx'
-import { SessionMonths } from '../training/SessionHistory.tsx'
+import { SessionHistorySheet } from '../training/SessionHistory.tsx'
 import { findExercise, MUSCLE_LABEL, MUSCLE_ORDER } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
@@ -13,7 +13,7 @@ import { fmt, fmtKg, fmtTonnage } from '../../lib/format.ts'
 import { todayISO } from '../../lib/date.ts'
 import type { Muscle } from '../../lib/types.ts'
 
-type Tab = 'progres' | 'bilan' | 'historique'
+type Tab = 'progres' | 'bilan'
 
 export function ProgressScreen() {
   const [tab, setTab] = useState<Tab>('progres')
@@ -23,14 +23,12 @@ export function ProgressScreen() {
   const subtitle =
     tab === 'progres'
       ? `${sessions.length} séance${sessions.length > 1 ? 's' : ''} analysée${sessions.length > 1 ? 's' : ''}`
-      : tab === 'bilan'
-        ? `${checkins.length} bilan${checkins.length > 1 ? 's' : ''} · ${weighins.length} pesée${weighins.length > 1 ? 's' : ''}`
-        : 'Toutes tes séances'
+      : `${checkins.length} bilan${checkins.length > 1 ? 's' : ''} · ${weighins.length} pesée${weighins.length > 1 ? 's' : ''}`
   return (
     <div className="screen">
       <div className="screen-head">
         <div>
-          <h1 className="display screen-title">{tab === 'progres' ? 'Progrès' : tab === 'bilan' ? 'Bilan' : 'Historique'}</h1>
+          <h1 className="display screen-title">{tab === 'progres' ? 'Progrès' : 'Bilan'}</h1>
           <div className="subtitle">{subtitle}</div>
         </div>
       </div>
@@ -41,12 +39,10 @@ export function ProgressScreen() {
           options={[
             { value: 'progres', label: 'Progrès' },
             { value: 'bilan', label: 'Bilan' },
-            { value: 'historique', label: 'Historique' },
           ]}
         />
         {tab === 'progres' && <ProgressTab />}
         {tab === 'bilan' && <BilanTab />}
-        {tab === 'historique' && <HistoryTab />}
       </div>
     </div>
   )
@@ -55,7 +51,7 @@ export function ProgressScreen() {
 function ProgressTab() {
   const sessions = useStore((s) => s.sessions)
   const custom = useStore((s) => s.customExercises)
-  const [mode, setMode] = useState<'tonnage' | 'series'>('tonnage')
+  const [mode, setMode] = useState<'tonnage' | 'series'>('series')
   const today = todayISO()
 
   const muscleRows = useMemo(() => {
@@ -104,7 +100,7 @@ function ProgressTab() {
           </div>
         </div>
         <div style={{ marginBottom: 12 }}>
-          <Segmented value={mode} onChange={setMode} options={[{ value: 'tonnage', label: 'Tonnage' }, { value: 'series', label: 'Séries' }]} />
+          <Segmented value={mode} onChange={setMode} options={[{ value: 'series', label: 'Séries' }, { value: 'tonnage', label: 'Tonnage' }]} />
         </div>
         {muscleRows.length ? (
           <HBars rows={muscleRows} format={(n) => (mode === 'tonnage' ? fmtTonnage(n) : `${fmt(n)} sér.`)} />
@@ -131,19 +127,17 @@ function ProgressTab() {
           </div>
         </div>
       ))}
+
+      {/* L'historique complet, avec le filtre par séance du programme, est dans Séance. */}
+      <div className="card flush list">
+        <button className="list-item" onClick={() => ui.push(<SessionHistorySheet />)}>
+          <span className="icon-tile" style={{ width: 30, height: 30, borderRadius: 9 }}>
+            <Icon name="list" size={18} />
+          </span>
+          <span className="title accent grow">Toutes mes séances ({sessions.length})</span>
+          <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+        </button>
+      </div>
     </>
   )
-}
-
-function HistoryTab() {
-  const sessions = useStore((s) => s.sessions)
-  const custom = useStore((s) => s.customExercises)
-  if (!sessions.length) {
-    return (
-      <div className="card">
-        <Empty title="Aucune séance">Tes séances terminées s’afficheront ici.</Empty>
-      </div>
-    )
-  }
-  return <SessionMonths sessions={sessions} custom={custom} showExercises />
 }

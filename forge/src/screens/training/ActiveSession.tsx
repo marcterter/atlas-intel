@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Sheet, confirmDialog, menuDialog, promptText, useNow } from '../../components/ui.tsx'
 import { Icon } from '../../components/Icon.tsx'
 import { SwipeToDelete } from '../../components/Swipe.tsx'
@@ -20,6 +21,7 @@ import {
   insertSet,
   lastSetAt,
   nearestFilled,
+  nextSetAfter,
   removeExercise,
   removeSet,
   replaceExercise,
@@ -118,7 +120,7 @@ export function ActiveSession() {
   const headerMenu = async () => {
     const c = await menuDialog(null, [
       { id: 'rename', label: 'Renommer la séance', icon: 'pencil' },
-      { id: 'note', label: 'Note de séance', icon: 'note' },
+      { id: 'note', label: 'Compte rendu de la séance', icon: 'note' },
       ...(lastTime ? [{ id: 'last', label: `Revoir la dernière fois (${relativeDay(lastTime.date).toLowerCase()})`, icon: 'clock' }] : []),
       { id: 'history', label: 'Toutes mes séances passées', icon: 'list' },
       ...(active.exercises.length > 1 ? [{ id: 'order', label: 'Réorganiser les exercices', icon: 'list' }] : []),
@@ -129,7 +131,7 @@ export function ActiveSession() {
       if (name?.trim()) updateActive((s) => ({ ...s, name: name.trim() }))
     }
     if (c === 'note') {
-      const note = await promptText({ title: 'Note de séance', initial: active.note ?? '', multiline: true, placeholder: 'Forme du jour, sommeil, douleurs…' })
+      const note = await promptText({ title: 'Compte rendu de la séance', initial: active.note ?? '', multiline: true, placeholder: 'Sensations, douleurs, machine prise, RIR réel… Le micro du clavier marche pour dicter.' })
       if (note !== undefined) updateActive((s) => ({ ...s, note }))
     }
     if (c === 'order') ui.push(<ReorderSheet />)
@@ -160,29 +162,16 @@ export function ActiveSession() {
           </>
         }
       >
-        <div className="grid-3" style={{ marginBottom: 14 }}>
-          <div className="stat">
-            <div className="k">Durée</div>
-            <div className="v">{fmtTimer((now - active.startedAt) / 1000)}</div>
-          </div>
-          <div className="stat">
-            <div className="k">Séries</div>
-            <div className="v">{done}</div>
-          </div>
-          <div className="stat">
-            <div className="k">Tonnage</div>
-            <div className="v">{fmtTonnage(tonnage)}</div>
-          </div>
+        <div className="live-stats">
+          <span className="grow">
+            <b>{fmtTimer((now - active.startedAt) / 1000)}</b> · {done} série{done > 1 ? 's' : ''} · {fmtTonnage(tonnage)}
+          </span>
+          {lastTime && (
+            <button className="live-last" onClick={() => ui.push(<SessionDetail sessionId={lastTime.id} />)}>
+              Dernière fois <Icon name="chevron-right" size={16} />
+            </button>
+          )}
         </div>
-        {lastTime && (
-          <button className="last-time" onClick={() => ui.push(<SessionDetail sessionId={lastTime.id} />)}>
-            <Icon name="clock" size={16} />
-            <span className="grow">
-              Dernière fois : <b>{lastTime.name}</b> · {relativeDay(lastTime.date).toLowerCase()}
-            </span>
-            <span className="accent">Revoir</span>
-          </button>
-        )}
 
         <div className="stack">
           {active.exercises.length === 0 && (
@@ -269,6 +258,7 @@ const ExerciseBlock = memo(function ExerciseBlock({
 }) {
   const updateActive = useStore((s) => s.updateActive)
   const startRest = useStore((s) => s.startRest)
+  const clearRest = useStore((s) => s.clearRest)
   const autoRest = useStore((s) => s.settings.autoRest)
   const hapticsOn = useStore((s) => s.settings.haptics)
   const exo = findExercise(ex.exerciseId, custom)
@@ -282,6 +272,12 @@ const ExerciseBlock = memo(function ExerciseBlock({
   const aiTip = useStore((s) => exerciseAdviceFor(s.conseils, exo.name, todayISO()))
   const [shakeId, setShakeId] = useState<string | null>(null)
   const [showNote, setShowNote] = useState(!!ex.note)
+  const [showGoal, setShowGoal] = useState(false)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
+  // Note écrite ailleurs (chrono de repos) : la carte l'affiche.
+  useEffect(() => {
+    if (ex.note) setShowNote(true)
+  }, [ex.note])
   const kind = exo.kind
   const linkedNext = ex.superset != null && ex.superset === nextSuperset
 
@@ -300,8 +296,14 @@ const ExerciseBlock = memo(function ExerciseBlock({
       return
     }
     if (becameDone) {
-      if (hapticsOn) haptic(false)
       const s = useStore.getState().active
+      // Dernière série de la séance : pas de repos, plus rien à faire après.
+      if (s && nextSetAfter(s, ex.uid) === null) {
+        clearRest()
+        if (hapticsOn) haptic(true)
+        return
+      }
+      if (hapticsOn) haptic(false)
       if (autoRest && s && shouldRestAfter(s, ex.uid) && st.type !== 'echauffement') startRest(ex.restSec, ex.uid)
       else if (autoRest && st.type === 'echauffement') startRest(Math.min(60, ex.restSec), ex.uid)
     }
@@ -474,17 +476,21 @@ const ExerciseBlock = memo(function ExerciseBlock({
       )}
 
       {advice && !allDone && (
-        <div className={`advice ${advice.trend}`}>
-          <div className="advice-line">
+        <button className={`advice ${advice.trend}`} onClick={() => setShowGoal((v) => !v)} aria-expanded={showGoal}>
+          <span className="advice-line">
             <Icon name={advice.trend === 'up' ? 'arrow-up' : advice.trend === 'down' ? 'arrow-down' : 'target'} size={14} stroke={2.6} />
-            <b>Objectif</b>
-            <span className="num">{advice.summary}</span>
-          </div>
-          <div className="advice-why">{advice.why}</div>
-        </div>
+            <span className="advice-why">{advice.why}</span>
+            <Icon name={showGoal ? 'chevron-up' : 'chevron-down'} size={14} style={{ color: 'var(--text-3)' }} />
+          </span>
+          {showGoal && (
+            <span className="advice-goal">
+              <b>Objectif</b> <span className="num">{advice.summary}</span>
+            </span>
+          )}
+        </button>
       )}
 
-      {aiTip && (
+      {aiTip && !allDone && (
         <div className="ai-tip">
           <Icon name="bolt" size={14} />
           <span>
@@ -567,13 +573,21 @@ const ExerciseBlock = memo(function ExerciseBlock({
           <Icon name="plus" size={18} /> Série
         </button>
         {!showNote && (
-          <button className="btn ghost small" onClick={() => setShowNote(true)}>
+          <button
+            className="btn ghost small"
+            onClick={() => {
+              // Affiché et focalisé dans le même geste : le clavier de l'iPhone s'ouvre tout de suite.
+              flushSync(() => setShowNote(true))
+              noteRef.current?.focus()
+            }}
+          >
             <Icon name="note" size={18} /> Note
           </button>
         )}
       </div>
       {showNote && (
         <textarea
+          ref={noteRef}
           className="input"
           style={{ marginTop: 8, minHeight: 64 }}
           placeholder="Sensations, réglages machine, objectif pour la prochaine fois…"

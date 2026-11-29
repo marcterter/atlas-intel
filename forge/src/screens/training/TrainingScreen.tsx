@@ -1,11 +1,9 @@
 import { useMemo } from 'react'
 import { Icon } from '../../components/Icon.tsx'
-import { HBars } from '../../components/charts.tsx'
 import { Empty, confirmDialog } from '../../components/ui.tsx'
 import { ActiveSession, ActiveSessionBanner } from './ActiveSession.tsx'
 import { RoutineEditor } from './RoutineEditor.tsx'
 import { SessionHistorySheet, SessionRow } from './SessionHistory.tsx'
-import { MUSCLE_LABEL, MUSCLE_ORDER } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { setsByMuscle } from '../../lib/training.ts'
@@ -46,9 +44,11 @@ export function TrainingScreen() {
 
   const recent = useMemo(() => [...sessions].sort((a, b) => b.startedAt - a.startedAt).slice(0, 3), [sessions])
 
+  // Séries effectives des 7 derniers jours (hors cardio) : le détail par muscle est dans Suivi.
   const weekSets = useMemo(() => {
-    const m = setsByMuscle(sessions, todayISO(), 7, custom)
-    return MUSCLE_ORDER.filter((k) => k !== 'cardio' && (m.get(k) ?? 0) > 0).map((k) => ({ label: MUSCLE_LABEL[k], value: m.get(k) ?? 0 }))
+    let n = 0
+    for (const [k, v] of setsByMuscle(sessions, todayISO(), 7, custom)) if (k !== 'cardio') n += v
+    return n
   }, [sessions, custom])
 
   return (
@@ -59,16 +59,6 @@ export function TrainingScreen() {
           <div className="subtitle">
             {routines.length} séance{routines.length > 1 ? 's' : ''} au programme
           </div>
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          {sessions.length > 0 && (
-            <button className="icon-btn filled" onClick={() => ui.push(<SessionHistorySheet />)} aria-label="Séances passées">
-              <Icon name="clock" />
-            </button>
-          )}
-          <button className="icon-btn filled" onClick={() => ui.push(<RoutineEditor />)} aria-label="Nouvelle séance">
-            <Icon name="plus" />
-          </button>
         </div>
       </div>
 
@@ -114,9 +104,6 @@ export function TrainingScreen() {
                   <button className="play-btn" onClick={() => startRoutine(r.id)} aria-label={`Démarrer ${r.name}`}>
                     <Icon name="play" size={18} fill stroke={0} />
                   </button>
-                  <button className="icon-btn" onClick={() => ui.push(<RoutineEditor routineId={r.id} />)} aria-label={`Modifier ${r.name}`}>
-                    <Icon name="pencil" size={18} />
-                  </button>
                 </div>
               )
             })}
@@ -147,26 +134,26 @@ export function TrainingScreen() {
                 <span className="title accent grow">Toutes mes séances ({sessions.length})</span>
                 <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
               </button>
+              <button
+                className="list-item"
+                onClick={() => {
+                  // Suivi s'ouvre en haut, sur le graphique des séries par muscle.
+                  ui.setTab('progress')
+                  window.scrollTo({ top: 0 })
+                }}
+              >
+                <span className="icon-tile" style={{ width: 30, height: 30, borderRadius: 9 }}>
+                  <Icon name="chart" size={18} />
+                </span>
+                <div className="grow">
+                  <div className="title accent">Volume par muscle</div>
+                  <div className="meta">{weekSets > 0 ? `${weekSets} série${weekSets > 1 ? 's' : ''} effective${weekSets > 1 ? 's' : ''} · 7 jours` : '7 derniers jours'}</div>
+                </div>
+                <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+              </button>
             </div>
           </>
         )}
-
-        <div className="card">
-          <div className="card-head">
-            <div className="icon-tile">
-              <Icon name="chart" size={20} />
-            </div>
-            <div className="grow">
-              <div className="bold">Volume de la semaine</div>
-              <div className="faint small">Séries effectives par muscle · 7 derniers jours</div>
-            </div>
-          </div>
-          {weekSets.length === 0 ? (
-            <div className="faint small">Valide des séries pour voir ce que tu travailles… et ce que tu délaisses.</div>
-          ) : (
-            <HBars rows={weekSets.sort((a, b) => b.value - a.value)} format={(n) => `${n} sér.`} />
-          )}
-        </div>
       </div>
     </div>
   )
