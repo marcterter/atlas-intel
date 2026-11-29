@@ -16,6 +16,7 @@ function scriptNews(installed: number): string {
   if (installed < 10) news.push('tes photos de bilan et ta capture myAir pour l’agent du lundi, et ses changements de programme à appliquer d’un geste')
   if (installed < 11) news.push('les macros proposées par l’agent (jour ON, jour OFF, phase), à appliquer d’un geste')
   if (installed < 12) news.push('le récap de tes écarts au programme, en note sur « Semaine N » du sheet de ton coach, pour le check-up du vendredi')
+  if (installed < 13) news.push('tes photos de repas et comptes rendus dictés pour l’agent de nuit, et ses réponses à appliquer d’un geste')
   const drive = installed < 10 ? ' Google te demandera l’accès à ton Drive (pour ranger les photos).' : ''
   return `${news.join(' ; ')}.${drive}`
 }

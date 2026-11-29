@@ -14,6 +14,7 @@ import { DayTypeSwitch, useDayLabel } from '../diet/DayType.tsx'
 import { WeeklyReviewCard } from './WeeklyReview.tsx'
 import { CardioCard } from './Cardio.tsx'
 import { ConseilsCard, PhotosReminder } from './Conseils.tsx'
+import { AgentNotesCard } from './AgentNotes.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets } from '../../store/selectors.ts'
 import { ui, useUI } from '../../store/ui.ts'
@@ -142,6 +143,7 @@ export function TodayScreen() {
 
         {date === today && <WeeklyReviewCard />}
         {date === today && <ConseilsCard />}
+        {date === today && <AgentNotesCard mode="answers" />}
         {date === today && <PhotosReminder />}
 
         <button className="card pressable" onClick={() => ui.setTab('diet')}>
@@ -229,6 +231,7 @@ export function TodayScreen() {
 
         <CardioCard date={date} />
 
+        {date === today && <AgentNotesCard mode="capture" />}
         <DayLogCard date={date} />
 
         <div className="card">

@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import type {
+  AgentNote,
+  AgentNoteResult,
   AppData,
   AiAdvice,
   CardioEntry,
@@ -36,6 +38,7 @@ import { weekTrend } from '../lib/review.ts'
 import { freezeMakeUps } from '../lib/makeup.ts'
 import { clearData, loadData, requestPersistence, saveData } from './persist.ts'
 import type { ImportPlan } from '../lib/coach.ts'
+import { applySessionNotes, dayPatch, noteKey, sessionForNote, type AgentNotePick } from '../lib/agentNotes.ts'
 
 export function defaultData(): AppData {
   return {
@@ -69,6 +72,10 @@ export function defaultData(): AppData {
     conseilsVus: null,
     programmeVu: {},
     macrosVu: {},
+    agentNotes: [],
+    agentResults: {},
+    agentNotesVu: {},
+    agentNotesDel: [],
     dayType: {},
     sync: { url: '', token: '', coachUrl: '', enabled: false, lastPushAt: null, lastPullAt: null, lastError: null, scriptVersion: null },
     dirty: { days: {}, sessions: {}, checkins: {} },
@@ -100,6 +107,10 @@ export function migrate(raw: unknown): AppData {
     conseilsVus: r.conseilsVus ?? null,
     programmeVu: r.programmeVu ?? {},
     macrosVu: r.macrosVu ?? {},
+    agentNotes: r.agentNotes ?? [],
+    agentResults: r.agentResults ?? {},
+    agentNotesVu: r.agentNotesVu ?? {},
+    agentNotesDel: r.agentNotesDel ?? [],
   }
 }
 
@@ -175,6 +186,17 @@ export interface Actions {
    * ou de nouveau en attente (null). Tranche aussi le bilan du lundi de l'app s'il ne l'est pas. `undo` remet tout.
    */
   decideAgentMacros: (semaine: ISODate, state: 'applique' | 'garde' | null) => { undo: () => void }
+  /** Notes pour l'agent de nuit : photo de repas, compte rendu dicté. */
+  addAgentNote: (n: Omit<AgentNote, 'id' | 'createdAt' | 'sent'>) => string
+  updateAgentNote: (id: string, patch: Partial<Omit<AgentNote, 'id' | 'createdAt' | 'sent'>>) => void
+  deleteAgentNote: (id: string) => void
+  markAgentNoteSent: (id: string, key: string) => void
+  clearAgentNotesDel: (ids: string[]) => void
+  /** Notes tranchées depuis plus de 5 semaines : retirées (et du sheet). Renvoie leurs photos à effacer. */
+  pruneAgentNotes: (today: ISODate) => string[]
+  setAgentResults: (list: AgentNoteResult[]) => void
+  /** Applique (ce qui est coché) ou ignore la réponse de l'agent de nuit. */
+  decideAgentNote: (id: string, state: 'applique' | 'ignore', pick?: AgentNotePick) => { undo: () => void; foods: number }
   /** Bilan du lundi : appliquer les objectifs proposés, garder les siens, ou simplement « vu ». */
   decideReview: (monday: ISODate, decision: Omit<ReviewDecision, 'at'>, next?: Targets | null) => void
   saveCheckIn: (c: CheckIn) => void
@@ -481,6 +503,112 @@ export const useStore = create<State>()((set, get) => ({
       if (!old) return {}
       return { cardio: s.cardio.filter((x) => x.id !== id), dirty: touchDays(s.dirty, old.date) }
     }),
+  addAgentNote: (n) => {
+    const id = uid('n')
+    set((s) => ({ agentNotes: [...(s.agentNotes ?? []), { ...n, id, createdAt: Date.now() }] }))
+    return id
+  },
+  updateAgentNote: (id, patch) =>
+    set((s) => {
+      // Note modifiée : elle repart à l'agent, l'ancienne réponse ne vaut plus.
+      const agentResults = { ...(s.agentResults ?? {}) }
+      const agentNotesVu = { ...(s.agentNotesVu ?? {}) }
+      delete agentResults[id]
+      delete agentNotesVu[id]
+      return { agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...n, ...patch } : n)), agentResults, agentNotesVu }
+    }),
+  deleteAgentNote: (id) =>
+    set((s) => {
+      const n = (s.agentNotes ?? []).find((x) => x.id === id)
+      if (!n) return {}
+      const agentResults = { ...(s.agentResults ?? {}) }
+      const agentNotesVu = { ...(s.agentNotesVu ?? {}) }
+      delete agentResults[id]
+      delete agentNotesVu[id]
+      return {
+        agentNotes: (s.agentNotes ?? []).filter((x) => x.id !== id),
+        agentResults,
+        agentNotesVu,
+        agentNotesDel: n.sent ? [...(s.agentNotesDel ?? []), id] : s.agentNotesDel,
+      }
+    }),
+  markAgentNoteSent: (id, key) => set((s) => ({ agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...n, sent: key } : n)) })),
+  clearAgentNotesDel: (ids) => set((s) => ({ agentNotesDel: (s.agentNotesDel ?? []).filter((x) => !ids.includes(x)) })),
+  pruneAgentNotes: (today) => {
+    const s = get()
+    const since = addDays(today, -35)
+    const old = (s.agentNotes ?? []).filter((n) => n.date < since && s.agentNotesVu?.[n.id])
+    for (const n of old) get().deleteAgentNote(n.id)
+    return old.map((n) => n.photo).filter((p): p is string => !!p)
+  },
+  setAgentResults: (list) =>
+    set((s) => {
+      const notes = new Map((s.agentNotes ?? []).map((n) => [n.id, n]))
+      const next = { ...(s.agentResults ?? {}) }
+      let changed = false
+      for (const r of list) {
+        // Seulement pour la version envoyée de la note (pas une note modifiée depuis, en attente).
+        const n = notes.get(r.id)
+        if (!n || n.sent !== noteKey(n) || JSON.stringify(next[r.id]) === JSON.stringify(r)) continue
+        next[r.id] = r
+        changed = true
+      }
+      return changed ? { agentResults: next } : {}
+    }),
+  decideAgentNote: (id, state, pick = {}) => {
+    const s = get()
+    const r = s.agentResults?.[id]
+    const note = (s.agentNotes ?? []).find((n) => n.id === id)
+    const undos: (() => void)[] = []
+    let foods = 0
+    if (state === 'applique' && r) {
+      const date = note?.date ?? todayISO()
+      const ids: string[] = []
+      r.foods.forEach((f, i) => {
+        if (!(pick.foods ? pick.foods[i] : !f.duplicate)) return
+        ids.push(get().addEntry({ date: f.date ?? date, meal: f.meal ?? note?.meal ?? 'collation', foodId: null, name: f.name, grams: f.grams, portionLabel: 'estimé par l’agent', n: f.n }))
+      })
+      foods = ids.length
+      if (ids.length) undos.push(() => ids.forEach((x) => get().deleteEntry(x)))
+      if (r.day && pick.day !== false) {
+        const prev = get().daylogs[date]
+        const { patch } = dayPatch(r.day, prev)
+        if (Object.keys(patch).length) {
+          get().setDayLog(date, patch)
+          undos.push(() =>
+            set((cur) => {
+              const daylogs = { ...cur.daylogs }
+              if (prev) daylogs[date] = prev
+              else delete daylogs[date]
+              return { daylogs, dirty: touchDays(cur.dirty, date) }
+            }),
+          )
+        }
+      }
+      const target = r.session && pick.session !== false && note ? sessionForNote(note, get().sessions) : null
+      if (target && r.session) {
+        const session = r.session
+        get().updateSession(target.id, (x) => applySessionNotes(x, session, get().customExercises))
+        undos.push(() => get().updateSession(target.id, () => target))
+      }
+      if (r.cardio && pick.cardio !== false) {
+        const before = new Set(get().cardio.map((c) => c.id))
+        get().saveCardio({ date, type: r.cardio.type, minutes: r.cardio.minutes, intensity: null, km: null, kcal: null })
+        const added = get().cardio.find((c) => !before.has(c.id))
+        if (added) undos.push(() => get().deleteCardio(added.id))
+      }
+    }
+    set((cur) => ({ agentNotesVu: { ...(cur.agentNotesVu ?? {}), [id]: state } }))
+    const undo = () => {
+      undos.reverse().forEach((u) => u())
+      set((cur) => {
+        const agentNotesVu = { ...(cur.agentNotesVu ?? {}) }
+        delete agentNotesVu[id]
+        return { agentNotesVu }
+      })
+    }
+    return { undo, foods }
+  },
   decideAgentMacros: (semaine, state) => {
     const s = get()
     const m = s.conseils?.semaine === semaine ? s.conseils.macros : undefined

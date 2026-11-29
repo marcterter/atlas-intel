@@ -86,7 +86,7 @@ const COACH_MAPPING = {
 
 // =========================================================
 
-const VERSION = 12;
+const VERSION = 13;
 const TZ = Session.getScriptTimeZone() || 'Europe/Paris';
 
 const TABS = {
@@ -99,15 +99,21 @@ const TABS = {
   conseils: ['Semaine du', 'Généré le', 'Conseils', 'Exercices (JSON)', 'Programme (JSON)', 'Macros (JSON)'],
   contexte: ['Clé', 'Mis à jour', 'Contexte (JSON)'],
   photos: ['Clé', 'Bilan', 'Date', 'Pose', 'Fichier', 'Envoyé le'],
+  notes: ['ID', 'Date', 'Type', 'Repas', 'Séance', 'Texte', 'Photo', 'Envoyé le', 'Statut', 'Traité le', 'Résultat (JSON)'],
 };
-const TAB_NAMES = { jours: 'Jours', seances: 'Séances', series: 'Détail séries', repas: 'Repas', pas: 'Pas', bilans: 'Bilans', conseils: 'Conseils IA', contexte: 'Contexte', photos: 'Photos' };
+const TAB_NAMES = { jours: 'Jours', seances: 'Séances', series: 'Détail séries', repas: 'Repas', pas: 'Pas', bilans: 'Bilans', conseils: 'Conseils IA', contexte: 'Contexte', photos: 'Photos', notes: 'Notes IA' };
 
 /** Dossier privé de ton Google Drive où vont les photos de bilan envoyées à l'agent du lundi. */
 const PHOTO_FOLDER = 'Forge – Photos des bilans';
 const PHOTO_POSES = ['face', 'profil', 'dos', 'myair'];
 
-/** Actions permises avec le jeton de l'agent IA : lire la semaine, déposer ses conseils. */
-const IA_ACTIONS = ['ping', 'semaine', 'conseils_set', 'photos'];
+/** Dossier privé de ton Google Drive où attendent les photos de repas, jusqu'à leur analyse de nuit. */
+const MEAL_PHOTO_FOLDER = 'Forge – Photos des repas';
+const NOTE_TYPES = ['repas', 'seance', 'journee'];
+const MEAL_IDS = ['petit_dej', 'dejeuner', 'collation', 'diner'];
+
+/** Actions permises avec le jeton de l'agent IA : lire la semaine et les notes, déposer ses réponses. */
+const IA_ACTIONS = ['ping', 'semaine', 'conseils_set', 'photos', 'notes', 'notes_set'];
 
 const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const MONTHS = { janv: 1, janvier: 1, fevr: 2, fevrier: 2, mars: 3, avr: 4, avril: 4, mai: 5, juin: 6, juil: 7, juillet: 7, aout: 8, sept: 9, septembre: 9, oct: 10, octobre: 10, nov: 11, novembre: 11, dec: 12, decembre: 12 };
@@ -144,6 +150,11 @@ function handle_(e, body) {
     if (action === 'conseils_set') return json_(withLock_(function () { return saveConseils_(p); }));
     if (action === 'photos') return json_(Object.assign({ ok: true }, photosForAgent_(p)));
     if (action === 'photo_put') return json_(withLock_(function () { return photoPut_(p); }));
+    if (action === 'note_put') return json_(withLock_(function () { return notePut_(p); }));
+    if (action === 'note_del') return json_(withLock_(function () { return noteDel_(p); }));
+    if (action === 'notes') return json_(Object.assign({ ok: true }, notesForAgent_(p)));
+    if (action === 'notes_set') return json_(withLock_(function () { return notesSet_(p); }));
+    if (action === 'notes_resultats') return json_(Object.assign({ ok: true }, notesResults_(p)));
     if (action === 'steps') return json_({ ok: true, steps: readSteps_(p.since) });
     if (action === 'pas' || action === 'steps_in') return json_(withLock_(function () { return receiveSteps_(p); }));
     if (action === 'push') return json_(withLock_(function () { return push_(body || {}); }));
@@ -509,8 +520,12 @@ function cleanProgramChanges_(list) {
 // ---------------------------------------------------------------- photos de bilan pour l'agent du lundi
 
 function photoFolder_() {
-  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
-  return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
+  return folder_(PHOTO_FOLDER);
+}
+
+function folder_(name) {
+  const it = DriveApp.getFoldersByName(name);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(name);
 }
 
 function trashFile_(id) {
@@ -596,6 +611,221 @@ function photosForAgent_(p) {
     return images.length ? { date: date, images: images } : null;
   };
   return { recent: pack(recent), reference: pack(reference), dernier: latest };
+}
+
+// ---------------------------------------------------------------- notes pour l'agent de nuit (v13)
+
+/**
+ * Compte rendu dicté (journée, séance) ou photo de repas, noté dans l'app : rangé ici en attendant
+ * l'agent de nuit, qui y dépose sa réponse (aliments estimés, ressenti, notes de séance) pour l'app.
+ * La photo va dans un dossier privé de ton Drive ; renvoyée seulement quand elle change.
+ */
+function notePut_(p) {
+  const id = String(p.id || '').slice(0, 64);
+  const type = String(p.type || '');
+  if (!id || NOTE_TYPES.indexOf(type) < 0 || !isoOk_(p.date)) return { ok: false, error: 'Note incomplète' };
+  const texte = String(p.texte || '').trim().slice(0, 4000);
+  const data = String(p.photo || '');
+  if (data.length > 6000000) return { ok: false, error: 'Photo trop lourde' };
+  const sh = tab_('notes');
+  const row = noteRow_(sh, id);
+  let file = row ? String(row.values[6] || '') : '';
+  if (data) {
+    trashFile_(file);
+    const name = String(p.date) + '_' + (MEAL_IDS.indexOf(String(p.repas)) >= 0 ? String(p.repas) : type) + '_' + id + '.jpg';
+    file = folder_(MEAL_PHOTO_FOLDER).createFile(Utilities.newBlob(Utilities.base64Decode(data), 'image/jpeg', name)).getId();
+  } else if (p.sansPhoto === true || p.sansPhoto === 'true') {
+    trashFile_(file);
+    file = '';
+  }
+  if (!texte && !file) return { ok: false, error: 'Note vide' };
+  const repas = MEAL_IDS.indexOf(String(p.repas)) >= 0 ? String(p.repas) : '';
+  upsert_(sh, 1, id, [id, toDate_(String(p.date)), type, repas, String(p.seance || '').slice(0, 120), texte, file, new Date(), 'à traiter', '', '']);
+  return { ok: true, id: id, photo: !!file };
+}
+
+/** Note supprimée dans l'app : sa ligne et sa photo s'en vont. */
+function noteDel_(p) {
+  const sh = ss_().getSheetByName(TAB_NAMES.notes);
+  const row = sh ? noteRow_(sh, String(p.id || '')) : null;
+  if (!row) return { ok: true, supprime: false };
+  trashFile_(row.values[6]);
+  sh.deleteRows(row.index, 1);
+  return { ok: true, supprime: true };
+}
+
+function noteRow_(sh, id) {
+  if (!id || sh.getLastRow() < 2) return null;
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, TABS.notes.length).getValues();
+  for (let i = 0; i < rows.length; i++) if (String(rows[i][0]) === id) return { index: i + 2, values: rows[i] };
+  return null;
+}
+
+/** Pour l'agent de nuit : les notes pas encore traitées, les plus anciennes d'abord, photo en base64. */
+function notesForAgent_(p) {
+  const sh = ss_().getSheetByName(TAB_NAMES.notes);
+  if (!sh || sh.getLastRow() < 2) return { notes: [], reste: 0 };
+  const pending = sh
+    .getRange(2, 1, sh.getLastRow() - 1, TABS.notes.length)
+    .getValues()
+    .filter(function (r) { return r[0] && String(r[8]) !== 'traité'; })
+    .map(function (r) {
+      return { id: String(r[0]), date: iso_(r[1]), type: String(r[2]), repas: String(r[3] || '') || null, seance: String(r[4] || '') || null, texte: String(r[5] || ''), file: String(r[6] || ''), envoyeLe: r[7] instanceof Date ? r[7].getTime() : 0 };
+    })
+    .sort(function (a, b) { return a.date === b.date ? a.envoyeLe - b.envoyeLe : a.date < b.date ? -1 : 1; });
+  const max = Math.min(20, Math.max(1, Number(p.max) || 8));
+  const notes = pending.slice(0, max).map(function (n) {
+    let photo = null;
+    if (n.file) {
+      try {
+        photo = { mime: 'image/jpeg', data: Utilities.base64Encode(DriveApp.getFileById(n.file).getBlob().getBytes()) };
+      } catch (err) {
+        // Photo supprimée à la main : il reste le texte.
+      }
+    }
+    return { id: n.id, date: n.date, type: n.type, repas: n.repas, seance: n.seance, texte: n.texte, photo: photo };
+  });
+  return { notes: notes, reste: pending.length - notes.length };
+}
+
+/** Réponses de l'agent de nuit, note par note : nettoyées, rangées ; la photo analysée part à la corbeille. */
+function notesSet_(p) {
+  let list = p.resultats;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch (err) {
+      list = null;
+    }
+  }
+  if (!Array.isArray(list)) return { ok: false, error: 'resultats doit être une liste' };
+  const sh = ss_().getSheetByName(TAB_NAMES.notes);
+  let traites = 0;
+  const inconnus = [];
+  list.slice(0, 40).forEach(function (r) {
+    const id = String((r && r.id) || '');
+    const row = sh ? noteRow_(sh, id) : null;
+    const clean = cleanNoteResult_(r);
+    if (!row || !clean) {
+      inconnus.push(id);
+      return;
+    }
+    trashFile_(row.values[6]);
+    sh.getRange(row.index, 7, 1, 5).setValues([['', row.values[7], 'traité', new Date(), JSON.stringify(clean)]]);
+    traites++;
+  });
+  return { ok: traites > 0 || !list.length, traites: traites, inconnus: inconnus, error: traites || !list.length ? undefined : 'Aucune réponse reconnue' };
+}
+
+/** Pour l'app : les réponses de l'agent de nuit des 30 derniers jours. */
+function notesResults_() {
+  const sh = ss_().getSheetByName(TAB_NAMES.notes);
+  if (!sh || sh.getLastRow() < 2) return { resultats: [] };
+  const since = Date.now() - 30 * 86400000;
+  const out = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, TABS.notes.length)
+    .getValues()
+    .forEach(function (r) {
+      if (String(r[8]) !== 'traité' || !(r[9] instanceof Date) || r[9].getTime() < since) return;
+      const res = cleanNoteResult_(String(r[10] || ''));
+      if (res) out.push({ id: String(r[0]), traiteLe: r[9].toISOString(), resultat: res });
+    });
+  return { resultats: out };
+}
+
+/**
+ * Réponse de l'agent pour une note : { resume, aliments: [{ nom, grammes, kcal, proteines, glucides, lipides,
+ * fibres, repas, date, doublon }], jour: { sommeil, qualiteSommeil, energie, motivation, satiete, digestion, eau, note },
+ * seance: { note, exercices: [{ nom, note }] }, cardio: { type, minutes } }. Null si rien d'utilisable.
+ */
+function cleanNoteResult_(x) {
+  if (typeof x === 'string') {
+    if (!x.trim()) return null;
+    try {
+      x = JSON.parse(x);
+    } catch (err) {
+      return null;
+    }
+  }
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const num = function (v) {
+    const f = Number(typeof v === 'string' ? v.replace(',', '.').trim() : v);
+    return v === '' || v == null || typeof v === 'boolean' || !isFinite(f) ? NaN : f;
+  };
+  const range = function (v, lo, hi) {
+    const f = num(v);
+    return f >= lo && f <= hi ? f : null;
+  };
+  const txt = function (v, n) {
+    return String(v == null ? '' : v).trim().slice(0, n);
+  };
+  const r1 = function (f) {
+    return Math.round(f * 10) / 10;
+  };
+  const pick = function (o, a, b) {
+    return o[a] != null ? o[a] : o[b];
+  };
+  const out = { resume: txt(x.resume, 800) };
+  const aliments = (Array.isArray(x.aliments) ? x.aliments : [])
+    .map(function (a) {
+      if (!a || typeof a !== 'object') return null;
+      const nom = txt(a.nom, 80);
+      const g = range(a.grammes, 1, 3000);
+      const P = range(pick(a, 'proteines', 'protein'), 0, 500);
+      const G = range(pick(a, 'glucides', 'carbs'), 0, 1500);
+      const L = range(pick(a, 'lipides', 'fat'), 0, 500);
+      if (!nom || g == null || P == null || G == null || L == null) return null;
+      const fib = range(pick(a, 'fibres', 'fiber'), 0, 150);
+      const calc = Math.round(4 * P + 4 * G + 9 * L + 2 * (fib || 0));
+      const kcal = range(a.kcal, 0, 10000);
+      // kcal données gardées si cohérentes avec les macros (ou au-dessus pour l'alcool, 7 kcal/g), sinon recalculées.
+      const o = { nom: nom, grammes: Math.round(g), kcal: kcal != null && kcal >= calc * 0.85 - 20 && kcal <= g * 9.5 ? Math.round(kcal) : calc, proteines: r1(P), glucides: r1(G), lipides: r1(L) };
+      if (fib != null) o.fibres = r1(fib);
+      if (MEAL_IDS.indexOf(String(a.repas)) >= 0) o.repas = String(a.repas);
+      if (isoOk_(a.date)) o.date = String(a.date);
+      if (a.doublon === true || a.doublon === 'true') o.doublon = true;
+      return o;
+    })
+    .filter(Boolean)
+    .slice(0, 20);
+  if (aliments.length) out.aliments = aliments;
+  const j = x.jour && typeof x.jour === 'object' ? x.jour : null;
+  if (j) {
+    const jour = {};
+    const put = function (k, v, round) {
+      if (v != null) jour[k] = round ? Math.round(v) : r1(v);
+    };
+    put('sommeil', range(j.sommeil, 0, 16));
+    put('qualiteSommeil', range(j.qualiteSommeil, 1, 10), true);
+    put('energie', range(j.energie, 1, 10), true);
+    put('motivation', range(j.motivation, 1, 10), true);
+    put('satiete', range(j.satiete, 1, 10), true);
+    put('digestion', range(j.digestion, 0, 7), true);
+    const eau = range(j.eau, 0, 8);
+    if (eau != null) jour.eau = Math.round(eau * 4) / 4;
+    const note = txt(j.note, 300);
+    if (note) jour.note = note;
+    if (Object.keys(jour).length) out.jour = jour;
+  }
+  const se = x.seance && typeof x.seance === 'object' ? x.seance : null;
+  if (se) {
+    const seance = {};
+    const note = txt(se.note, 400);
+    if (note) seance.note = note;
+    const ex = (Array.isArray(se.exercices) ? se.exercices : [])
+      .map(function (e) {
+        return e && typeof e === 'object' ? { nom: txt(e.nom, 80), note: txt(e.note, 200) } : null;
+      })
+      .filter(function (e) { return e && e.nom && e.note; })
+      .slice(0, 15);
+    if (ex.length) seance.exercices = ex;
+    if (Object.keys(seance).length) out.seance = seance;
+  }
+  const c = x.cardio && typeof x.cardio === 'object' ? x.cardio : null;
+  const minutes = c ? range(c.minutes, 1, 400) : null;
+  if (minutes != null) out.cardio = { type: txt(c.type, 40) || 'Cardio', minutes: Math.round(minutes) };
+  if (!out.resume && !out.aliments && !out.jour && !out.seance && !out.cardio) return null;
+  return out;
 }
 
 function readConseils_() {
@@ -1496,7 +1726,7 @@ function tab_(key) {
     sh.getRange(1, 1, 1, TABS[key].length).setValues([TABS[key]]).setFontWeight('bold');
     sh.setFrozenRows(1);
     if (key === 'photos') sh.getRange('C:C').setNumberFormat('dd/mm/yyyy');
-    else if (key !== 'seances' && key !== 'series' && key !== 'bilans') sh.getRange('A:A').setNumberFormat('dd/mm/yyyy');
+    else if (key !== 'seances' && key !== 'series' && key !== 'bilans' && key !== 'notes') sh.getRange('A:A').setNumberFormat('dd/mm/yyyy');
     else sh.getRange('B:B').setNumberFormat('dd/mm/yyyy');
   }
   return sh;

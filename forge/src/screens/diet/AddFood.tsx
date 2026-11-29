@@ -5,6 +5,7 @@ import { FoodDetail } from './FoodDetail.tsx'
 import { Scanner } from './Scanner.tsx'
 import { CustomFoodForm, QuickAdd } from './CustomFood.tsx'
 import { RecipeEditor } from './Recipes.tsx'
+import { NoteEditor } from '../today/AgentNotes.tsx'
 import { MacroDots } from './components.tsx'
 import { BASE_FOODS, FOOD_CATEGORIES, searchFoods } from '../../data/foods.ts'
 import { useStore } from '../../store/store.ts'
@@ -150,6 +151,9 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
             </div>
             <button className="btn soft small block" onClick={() => ui.push(<RecipeEditor />)}>
               <Icon name="book" size={18} /> Créer une recette à partir d’aliments
+            </button>
+            <button className="btn soft small block" onClick={() => ui.push(<NoteEditor kind="repas" date={date} meal={meal} />)}>
+              <Icon name="camera" size={18} /> Photo du repas · analysée cette nuit
             </button>
           </>
         )}

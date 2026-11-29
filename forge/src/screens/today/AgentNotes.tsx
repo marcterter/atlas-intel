@@ -1,0 +1,581 @@
+import { useMemo, useRef, useState } from "react";
+import { Sheet, confirmDialog } from "../../components/ui.tsx";
+import { Icon } from "../../components/Icon.tsx";
+import { usePhotoUrl } from "../progress/Bilan.tsx";
+import { useStore } from "../../store/store.ts";
+import { ui } from "../../store/ui.ts";
+import { deletePhoto, putPhoto } from "../../store/persist.ts";
+import { uid } from "../../lib/id.ts";
+import { compressImage } from "../../lib/device.ts";
+import { MEALS, MEAL_LABEL, mealForNow } from "../../lib/nutrition.ts";
+import { addDays, cap, relativeDay, todayISO } from "../../lib/date.ts";
+import { fmt } from "../../lib/format.ts";
+import { isConfigured, syncNow } from "../../lib/sync.ts";
+import {
+  dayPatch,
+  NOTE_KIND_LABEL,
+  sessionForNote,
+} from "../../lib/agentNotes.ts";
+import type {
+  AgentNote,
+  AgentNoteKind,
+  AgentNoteResult,
+  ISODate,
+  MealId,
+} from "../../lib/types.ts";
+
+const PLACEHOLDER: Record<AgentNoteKind, string> = {
+  repas:
+    "Ce que la photo ne dit pas : « pâtes bolo maison, 2 tranches de pain, une bière »…",
+  journee:
+    "Ta journée en vrac : sommeil, forme, faim, ce que tu as mangé sans le noter, apéro, pas, douleurs…",
+  seance:
+    "Ta séance : sensations, douleurs, machine prise, RIR réel, ce qui a changé…",
+};
+
+/**
+ * Photo de repas ou compte rendu dicté (micro du clavier de l'iPhone), pour l'agent de nuit : il l'analyse
+ * pendant la nuit et sa réponse arrive sur Aujourd'hui, à appliquer d'un geste.
+ */
+export function NoteEditor({
+  kind = "journee",
+  date,
+  meal,
+  sessionId,
+  noteId,
+}: {
+  kind?: AgentNoteKind;
+  date?: ISODate;
+  meal?: MealId;
+  sessionId?: string;
+  noteId?: string;
+}) {
+  const existing = useStore((s) =>
+    noteId ? (s.agentNotes ?? []).find((n) => n.id === noteId) : undefined,
+  );
+  const sessions = useStore((s) => s.sessions);
+  const add = useStore((s) => s.addAgentNote);
+  const update = useStore((s) => s.updateAgentNote);
+  const del = useStore((s) => s.deleteAgentNote);
+  const configured = useStore((s) => isConfigured(s));
+  const version = useStore((s) => s.sync.scriptVersion ?? 0);
+  const today = todayISO();
+  const [draft, setDraft] = useState<
+    Omit<AgentNote, "id" | "createdAt" | "sent">
+  >(() =>
+    existing
+      ? {
+          date: existing.date,
+          kind: existing.kind,
+          meal: existing.meal,
+          sessionId: existing.sessionId,
+          text: existing.text,
+          photo: existing.photo,
+        }
+      : {
+          date: date ?? today,
+          kind,
+          meal: kind === "repas" ? (meal ?? mealForNow()) : undefined,
+          sessionId,
+          text: "",
+        },
+  );
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const photoUrl = usePhotoUrl(draft.photo);
+  const daySessions = useMemo(
+    () =>
+      sessions
+        .filter((s) => s.date === draft.date)
+        .sort((a, b) => b.startedAt - a.startedAt),
+    [sessions, draft.date],
+  );
+  const target =
+    draft.kind === "seance" ? sessionForNote(draft, sessions) : null;
+  const canSave = !!draft.text.trim() || !!draft.photo;
+  const dates = [today, addDays(today, -1), addDays(today, -2)];
+  if (!dates.includes(draft.date)) dates.push(draft.date);
+
+  const pickPhoto = async (f: File) => {
+    setBusy(true);
+    try {
+      const id = uid("ph");
+      await putPhoto(id, await compressImage(f, 1600, 0.82));
+      // L'ancienne photo d'une note pas encore enregistrée ne sert plus.
+      if (draft.photo && draft.photo !== existing?.photo)
+        void deletePhoto(draft.photo);
+      setDraft((d) => ({ ...d, photo: id }));
+    } catch {
+      ui.toast("Photo illisible", "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = () => {
+    const n = {
+      ...draft,
+      text: draft.text.trim(),
+      meal: draft.kind === "repas" ? (draft.meal ?? mealForNow()) : undefined,
+      sessionId:
+        draft.kind === "seance" ? (target?.id ?? draft.sessionId) : undefined,
+    };
+    if (existing) {
+      if (existing.photo && existing.photo !== n.photo)
+        void deletePhoto(existing.photo);
+      update(existing.id, n);
+    } else add(n);
+    ui.pop();
+    ui.toast(
+      configured
+        ? "Noté · l’agent de nuit s’en occupe"
+        : "Noté · relie Google Sheets pour que l’agent la reçoive",
+      "ok",
+    );
+    if (configured) void syncNow();
+  };
+
+  return (
+    <Sheet
+      title={draft.kind === "repas" ? "Photo du repas" : "Compte rendu"}
+      closeIcon="x"
+      footer={
+        <>
+          {existing && (
+            <button
+              className="btn danger"
+              aria-label="Supprimer"
+              onClick={async () => {
+                if (
+                  !(await confirmDialog({
+                    title: "Supprimer cette note ?",
+                    confirm: "Supprimer",
+                    danger: true,
+                  }))
+                )
+                  return;
+                if (existing.photo) void deletePhoto(existing.photo);
+                del(existing.id);
+                ui.pop();
+              }}
+            >
+              <Icon name="trash" size={20} />
+            </button>
+          )}
+          <button
+            className="btn block grow"
+            disabled={!canSave || busy}
+            onClick={save}
+          >
+            Enregistrer · analysé cette nuit
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <div className="chips">
+          {dates.map((d) => (
+            <button
+              key={d}
+              className={`chip ${draft.date === d ? "active" : ""}`}
+              onClick={() => setDraft({ ...draft, date: d })}
+            >
+              {cap(relativeDay(d))}
+            </button>
+          ))}
+        </div>
+
+        {draft.kind === "repas" ? (
+          <>
+            <div className="chips">
+              {MEALS.map((m) => (
+                <button
+                  key={m.id}
+                  className={`chip ${draft.meal === m.id ? "active" : ""}`}
+                  onClick={() => setDraft({ ...draft, meal: m.id })}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <button
+              className="photo-slot meal-photo"
+              onClick={() => fileRef.current?.click()}
+              disabled={busy}
+            >
+              {photoUrl ? (
+                <img src={photoUrl} alt="Photo du repas" />
+              ) : (
+                <span
+                  className="stack center"
+                  style={{ gap: 4, alignItems: "center" }}
+                >
+                  <Icon name="camera" size={24} />
+                  Prendre ou choisir la photo
+                </span>
+              )}
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void pickPhoto(f);
+                e.target.value = "";
+              }}
+            />
+            {draft.photo && (
+              <button
+                className="link-btn tiny"
+                style={{ color: "var(--text-3)", alignSelf: "flex-start" }}
+                onClick={() => setDraft({ ...draft, photo: undefined })}
+              >
+                Retirer la photo
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="chips">
+            <button
+              className={`chip ${draft.kind === "journee" ? "active" : ""}`}
+              onClick={() => setDraft({ ...draft, kind: "journee" })}
+            >
+              Ma journée
+            </button>
+            {daySessions.map((s) => (
+              <button
+                key={s.id}
+                className={`chip ${draft.kind === "seance" && target?.id === s.id ? "active" : ""}`}
+                onClick={() =>
+                  setDraft({ ...draft, kind: "seance", sessionId: s.id })
+                }
+              >
+                Séance · {s.name}
+              </button>
+            ))}
+          </div>
+        )}
+        {draft.kind === "seance" && !target && (
+          <div className="faint small">
+            Pas de séance notée ce jour-là : l’agent rangera tes remarques dans
+            le ressenti du jour.
+          </div>
+        )}
+
+        <textarea
+          className="input note-dictate"
+          value={draft.text}
+          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+          placeholder={PLACEHOLDER[draft.kind]}
+          rows={draft.kind === "repas" ? 3 : 7}
+        />
+        <div className="faint small">
+          <Icon
+            name="zap"
+            size={14}
+            style={{ verticalAlign: -2, marginRight: 4 }}
+          />
+          Pour dicter : touche le micro du clavier de l’iPhone et parle
+          normalement. L’agent l’analyse cette nuit
+          {draft.kind === "repas"
+            ? " (aliments, quantités, kcal et macros)"
+            : draft.kind === "seance"
+              ? " (notes par exercice pour toi et ton coach)"
+              : " (ressenti, aliments oubliés, cardio)"}{" "}
+          ; sa réponse arrive sur Aujourd’hui, à appliquer d’un geste.
+        </div>
+        {configured && version > 0 && version < 13 && (
+          <div className="callout small">
+            Installe le script v13 (Profil → Google Sheets) pour que l’agent de
+            nuit reçoive tes notes. Elles attendent sur ton téléphone d’ici là.
+          </div>
+        )}
+        {!configured && (
+          <div className="callout small">
+            Relie ton Google Sheet (Profil → Google Sheets) pour que l’agent de
+            nuit reçoive tes notes.
+          </div>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/**
+ * Sur Aujourd'hui. `answers` (en haut) : les réponses de la nuit à appliquer, rien s'il n'y en a pas.
+ * `capture` (plus bas) : les notes en attente et de quoi en ajouter.
+ */
+export function AgentNotesCard({ mode }: { mode: "answers" | "capture" }) {
+  const notes = useStore((s) => s.agentNotes ?? []);
+  const results = useStore((s) => s.agentResults ?? {});
+  const vu = useStore((s) => s.agentNotesVu ?? {});
+  const answered =
+    mode === "answers"
+      ? notes
+          .filter((n) => results[n.id] && !vu[n.id])
+          .sort(
+            (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt,
+          )
+      : [];
+  const waiting =
+    mode === "capture"
+      ? notes
+          .filter((n) => !results[n.id] && !vu[n.id])
+          .sort((a, b) => b.createdAt - a.createdAt)
+      : [];
+  if (mode === "answers" && !answered.length) return null;
+  return (
+    <div className="card agent-notes">
+      <div className="card-head">
+        <div className="icon-tile">
+          <Icon name="bolt" size={20} />
+        </div>
+        <div className="grow">
+          <div className="bold">Agent de nuit</div>
+          <div className="faint small">
+            {mode === "answers"
+              ? `Analysé cette nuit · ${answered.length} réponse${answered.length > 1 ? "s" : ""} à appliquer`
+              : "Photo de repas ou compte rendu dicté, analysés pendant la nuit"}
+          </div>
+        </div>
+      </div>
+      <div className="stack">
+        {answered.map((n) => (
+          <ResultBlock key={n.id} note={n} result={results[n.id]} />
+        ))}
+        {waiting.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="tiny faint">En attente pour cette nuit</div>
+            {waiting.slice(0, 6).map((n) => (
+              <WaitingRow key={n.id} n={n} />
+            ))}
+          </div>
+        )}
+        {mode === "capture" && (
+          <div className="grid-2">
+            <button
+              className="btn soft small"
+              onClick={() => ui.push(<NoteEditor kind="journee" />)}
+            >
+              <Icon name="note" size={18} /> Compte rendu
+            </button>
+            <button
+              className="btn soft small"
+              onClick={() => ui.push(<NoteEditor kind="repas" />)}
+            >
+              <Icon name="camera" size={18} /> Photo de repas
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function WaitingRow({ n }: { n: AgentNote }) {
+  const thumb = usePhotoUrl(n.photo);
+  const what =
+    n.kind === "repas"
+      ? `${MEAL_LABEL[n.meal ?? "diner"]}`
+      : n.kind === "seance"
+        ? "Séance"
+        : "Journée";
+  return (
+    <button
+      className="note-row"
+      onClick={() => ui.push(<NoteEditor noteId={n.id} />)}
+    >
+      {thumb ? (
+        <img className="food-thumb" src={thumb} alt="" />
+      ) : (
+        <span className="food-thumb center">
+          <Icon name="note" size={16} />
+        </span>
+      )}
+      <span className="grow" style={{ minWidth: 0 }}>
+        <span className="small bold">
+          {what} · {relativeDay(n.date).toLowerCase()}
+        </span>
+        <span className="tiny faint ellipsis">{n.text || "Photo seule"}</span>
+      </span>
+      <span className="tiny faint">{n.sent ? "envoyée" : "sur le tél."}</span>
+    </button>
+  );
+}
+
+/** Une réponse de l'agent : ce qu'il a compris, et ce qu'on coche avant d'appliquer. */
+function ResultBlock({
+  note,
+  result,
+}: {
+  note: AgentNote;
+  result: AgentNoteResult;
+}) {
+  const decide = useStore((s) => s.decideAgentNote);
+  const daylog = useStore((s) => s.daylogs[note.date]);
+  const sessions = useStore((s) => s.sessions);
+  const thumb = usePhotoUrl(note.photo);
+  const [foods, setFoods] = useState<boolean[]>(() =>
+    result.foods.map((f) => !f.duplicate),
+  );
+  const [day, setDay] = useState(true);
+  const [session, setSession] = useState(true);
+  const [cardio, setCardio] = useState(true);
+  const dayLabels = dayPatch(result.day, daylog).labels;
+  const target = result.session ? sessionForNote(note, sessions) : null;
+  const picked = result.foods.filter((_, i) => foods[i]);
+  const total = picked.reduce(
+    (t, f) => ({
+      kcal: t.kcal + f.n.kcal,
+      p: t.p + f.n.protein,
+      g: t.g + f.n.carbs,
+      l: t.l + f.n.fat,
+    }),
+    { kcal: 0, p: 0, g: 0, l: 0 },
+  );
+  const sessionText = result.session
+    ? [
+        result.session.note,
+        ...result.session.exercises.map((e) => `${e.name} : ${e.note}`),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const hasAction =
+    picked.length > 0 ||
+    (day && dayLabels.length > 0) ||
+    (session && !!target && !!sessionText) ||
+    (cardio && !!result.cardio);
+  const title =
+    note.kind === "repas"
+      ? `${MEAL_LABEL[note.meal ?? "diner"]} · ${relativeDay(note.date).toLowerCase()}`
+      : `${NOTE_KIND_LABEL[note.kind]} · ${relativeDay(note.date).toLowerCase()}`;
+
+  const apply = () => {
+    const { undo, foods: n } = decide(note.id, "applique", {
+      foods,
+      day,
+      session,
+      cardio,
+    });
+    const parts = [
+      n ? `${n} aliment${n > 1 ? "s" : ""} ajouté${n > 1 ? "s" : ""}` : "",
+      day && dayLabels.length ? "ressenti complété" : "",
+      session && target && sessionText ? "notes de séance" : "",
+      cardio && result.cardio ? "cardio noté" : "",
+    ].filter(Boolean);
+    ui.undo(parts.length ? cap(parts.join(" · ")) : "Réponse lue", undo);
+  };
+
+  return (
+    <div className="agent-result">
+      <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+        {thumb && <img className="food-thumb" src={thumb} alt="" />}
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="small bold">{title}</div>
+          {note.text && (
+            <div className="tiny faint ellipsis-2">« {note.text} »</div>
+          )}
+        </div>
+      </div>
+      {result.summary && (
+        <div className="small" style={{ marginTop: 6 }}>
+          {result.summary}
+        </div>
+      )}
+
+      {result.foods.length > 0 && (
+        <div className="stack" style={{ gap: 2, marginTop: 8 }}>
+          {result.foods.map((f, i) => (
+            <label key={i} className="pick-row">
+              <input
+                type="checkbox"
+                checked={foods[i]}
+                onChange={(e) =>
+                  setFoods(
+                    foods.map((v, k) => (k === i ? e.target.checked : v)),
+                  )
+                }
+              />
+              <span className="grow small">
+                {f.name}{" "}
+                <span className="faint">
+                  · {fmt(f.grams)} g
+                  {f.meal && f.meal !== note.meal
+                    ? ` · ${MEAL_LABEL[f.meal].toLowerCase()}`
+                    : ""}
+                </span>
+                {f.duplicate && (
+                  <span className="badge" style={{ marginLeft: 6 }}>
+                    déjà noté ?
+                  </span>
+                )}
+              </span>
+              <span className="small num">{fmt(f.n.kcal)} kcal</span>
+            </label>
+          ))}
+          {picked.length > 0 && (
+            <div className="tiny faint num" style={{ textAlign: "right" }}>
+              Total {fmt(total.kcal)} kcal · P {fmt(total.p)} · G {fmt(total.g)}{" "}
+              · L {fmt(total.l)} g
+            </div>
+          )}
+        </div>
+      )}
+      {dayLabels.length > 0 && (
+        <label className="pick-row" style={{ marginTop: 6 }}>
+          <input
+            type="checkbox"
+            checked={day}
+            onChange={(e) => setDay(e.target.checked)}
+          />
+          <span className="grow small">
+            <span className="faint">Ressenti du jour : </span>
+            {dayLabels.join(" · ")}
+          </span>
+        </label>
+      )}
+      {target && sessionText && (
+        <label className="pick-row" style={{ marginTop: 6 }}>
+          <input
+            type="checkbox"
+            checked={session}
+            onChange={(e) => setSession(e.target.checked)}
+          />
+          <span className="grow small">
+            <span className="faint">Notes · {target.name} : </span>
+            {sessionText}
+          </span>
+        </label>
+      )}
+      {result.cardio && (
+        <label className="pick-row" style={{ marginTop: 6 }}>
+          <input
+            type="checkbox"
+            checked={cardio}
+            onChange={(e) => setCardio(e.target.checked)}
+          />
+          <span className="grow small">
+            <span className="faint">Cardio : </span>
+            {result.cardio.type} · {result.cardio.minutes} min
+          </span>
+        </label>
+      )}
+      <div className="row" style={{ gap: 8, marginTop: 10 }}>
+        <button
+          className="btn soft grow"
+          onClick={() =>
+            ui.undo("Réponse ignorée", decide(note.id, "ignore").undo)
+          }
+        >
+          Ignorer
+        </button>
+        <button className="btn grow" onClick={apply}>
+          {hasAction ? "Appliquer" : "Lu"}
+        </button>
+      </div>
+    </div>
+  );
+}

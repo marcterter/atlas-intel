@@ -18,6 +18,7 @@ import { fmt, fmtDuration, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format
 import { isConfigured } from '../../lib/sync.ts'
 import { countForLabel } from '../../lib/makeup.ts'
 import type { CountFor } from '../../lib/types.ts'
+import { NoteEditor } from '../today/AgentNotes.tsx'
 
 export function SessionRecap({ sessionId }: { sessionId: string }) {
   const sessions = useStore((s) => s.sessions)
@@ -88,6 +89,9 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
           ))}
         </h1>
         <div className="muted">{parts.join(' · ')}.</div>
+        <button className="btn soft block" onClick={() => ui.push(<NoteEditor kind="seance" date={session.date} sessionId={session.id} />)}>
+          <Icon name="zap" size={18} /> Dicter un compte rendu de séance
+        </button>
 
         <div className="card">
           <div className="row-between">

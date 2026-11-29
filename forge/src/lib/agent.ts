@@ -1,7 +1,7 @@
 // Agent IA du lundi : jeton limité (lire la semaine, déposer des conseils) et contexte envoyé au sheet.
 import { findExercise, MUSCLE_LABEL, normalize } from '../data/exercises.ts'
 import { addDays } from './date.ts'
-import { GOALS, ageFrom } from './nutrition.ts'
+import { GOALS, MEAL_LABEL, ageFrom } from './nutrition.ts'
 import { latestWeight } from './body.ts'
 import { setLabel, setsByMuscle } from './training.ts'
 import { parseMacroProposal } from './macroProposal.ts'
@@ -118,7 +118,7 @@ const clip = (t: string) => {
  * Tout ce que tu as écrit ces dernières semaines, du plus récent au plus ancien : notes de séance et
  * d'exercice, ressenti du jour, bilans. L'agent du lundi s'appuie dessus (douleur, fatigue, machine prise…).
  */
-export function recentNotes(s: Pick<AppData, 'sessions' | 'daylogs' | 'checkins' | 'customExercises'>, today: ISODate, days = 28): AgentNote[] {
+export function recentNotes(s: Pick<AppData, 'sessions' | 'daylogs' | 'checkins' | 'customExercises'> & Partial<Pick<AppData, 'agentNotes'>>, today: ISODate, days = 28): AgentNote[] {
   const since = addDays(today, -days)
   const inRange = (d: ISODate) => d >= since && d <= today
   const all: AgentNote[] = []
@@ -145,6 +145,13 @@ export function recentNotes(s: Pick<AppData, 'sessions' | 'daylogs' | 'checkins'
   }
   for (const c of s.checkins) {
     if (inRange(c.date) && c.note?.trim()) all.push({ date: c.date, ou: 'Bilan', texte: clip(c.note) })
+  }
+  // Comptes rendus dictés et légendes des photos de repas (pour l'agent de nuit) : l'agent du lundi les lit aussi.
+  for (const n of s.agentNotes ?? []) {
+    if (!inRange(n.date) || !n.text.trim()) continue
+    const session = n.sessionId ? s.sessions.find((x) => x.id === n.sessionId) : undefined
+    const ou = n.kind === 'repas' ? `Repas en photo (${MEAL_LABEL[n.meal ?? 'diner'].toLowerCase()})` : n.kind === 'seance' ? `Compte rendu de séance${session ? ` ${session.name}` : ''}` : 'Compte rendu de la journée'
+    all.push({ date: n.date, ou, texte: clip(n.text) })
   }
   // Du plus récent au plus ancien (tri stable : dans une journée, les séances gardent leur ordre).
   all.sort((a, b) => b.date.localeCompare(a.date))
@@ -180,7 +187,8 @@ export function buildContexte(
   s: Pick<
     AppData,
     'profile' | 'targets' | 'routines' | 'customExercises' | 'weighins' | 'sessions' | 'daylogs' | 'checkins' | 'programmeVu' | 'reviews' | 'macrosVu'
-  >,
+  > &
+    Partial<Pick<AppData, 'agentNotes'>>,
   today: ISODate,
 ) {
   const w = latestWeight(s.weighins)

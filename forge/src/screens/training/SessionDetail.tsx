@@ -4,6 +4,7 @@ import { coachPlanFor, linkSessionToDay, shortCoachDay } from '../../lib/coachMa
 import { countForLabel, refreshLaterMakeUps } from '../../lib/makeup.ts'
 import { Icon } from '../../components/Icon.tsx'
 import { ExerciseProgress } from '../progress/ExerciseProgress.tsx'
+import { NoteEditor } from '../today/AgentNotes.tsx'
 import { findExercise, MUSCLE_LABEL } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
@@ -73,11 +74,13 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
     const c = await menuDialog(null, [
       { id: 'rename', label: 'Renommer', icon: 'pencil' },
       { id: 'note', label: 'Note de séance', icon: 'note' },
+      { id: 'dictate', label: 'Compte rendu pour l’agent de nuit', icon: 'zap' },
       { id: 'duration', label: 'Corriger la durée', icon: 'clock' },
       ...(canLink ? [{ id: 'link', label: 'Compter pour un jour du programme', icon: 'calendar' }] : []),
       { id: 'delete', label: 'Supprimer la séance', icon: 'trash', danger: true },
     ])
     if (c === 'link') await linkToDay()
+    if (c === 'dictate') ui.push(<NoteEditor kind="seance" date={session.date} sessionId={session.id} />)
     if (c === 'duration') {
       const min = await promptNumber({
         title: 'Durée de la séance',

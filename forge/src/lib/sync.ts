@@ -9,14 +9,15 @@ import { cardioMinutes, cardioText, dayCardio } from './cardio.ts'
 import { buildContexte, parseConseils } from './agent.ts'
 import { weekAverage } from './body.ts'
 import { addDays, todayISO } from './date.ts'
-import { getPhoto } from '../store/persist.ts'
+import { deletePhoto, getPhoto } from '../store/persist.ts'
 import { compressImage } from './device.ts'
-import type { DirtyState, ISODate, PhotoSlot, Session, StepsDay } from './types.ts'
+import { noteKey, notesToSend, parseNoteResult } from './agentNotes.ts'
+import type { AgentNoteResult, DirtyState, ISODate, PhotoSlot, Session, StepsDay } from './types.ts'
 
 const r1 = (n: number) => Math.round(n * 10) / 10
 
 /** Version de apps-script/Code.gs livrée avec cette version de l'app. */
-export const SCRIPT_VERSION = 12
+export const SCRIPT_VERSION = 13
 
 export function scriptOutdated(s: Pick<State, 'sync'>): boolean {
   return s.sync.scriptVersion != null && s.sync.scriptVersion < SCRIPT_VERSION
@@ -286,6 +287,74 @@ async function pullConseils(url: string, token: string): Promise<void> {
   }
 }
 
+/** Réponses de l'agent de nuit aux photos de repas et comptes rendus (script v13). */
+async function pullNoteResults(url: string, token: string): Promise<void> {
+  const st = useStore.getState()
+  if ((st.sync.scriptVersion ?? 0) < 13 || !(st.agentNotes ?? []).some((n) => n.sent)) return
+  try {
+    const r = await getAction(url, { action: 'notes_resultats', token })
+    if (!r.ok) return
+    const list = ((r.resultats as { id: string; traiteLe: string; resultat: unknown }[] | undefined) ?? [])
+      .map((x) => parseNoteResult(String(x.id), String(x.traiteLe ?? ''), x.resultat))
+      .filter((x): x is AgentNoteResult => !!x)
+    if (list.length) useStore.getState().setAgentResults(list)
+    for (const photo of useStore.getState().pruneAgentNotes(todayISO())) void deletePhoto(photo)
+  } catch {
+    /* hors connexion : à la prochaine synchro */
+  }
+}
+
+/**
+ * Photos de repas et comptes rendus pour l'agent de nuit : envoyés au sheet (script v13), quelques-uns par
+ * synchro ; les notes supprimées dans l'app en sont retirées.
+ */
+async function uploadNotes(url: string, token: string): Promise<number> {
+  const st = useStore.getState()
+  if ((st.sync.scriptVersion ?? 0) < 13) return 0
+  const removed: string[] = []
+  for (const id of (st.agentNotesDel ?? []).slice(0, 10)) {
+    const r = await post(url, { action: 'note_del', token, id })
+    if (r.ok) removed.push(id)
+  }
+  if (removed.length) useStore.getState().clearAgentNotesDel(removed)
+  let sent = 0
+  for (const n of notesToSend(st.agentNotes ?? []).slice(0, 5)) {
+    const key = noteKey(n)
+    const blob = n.photo ? await getPhoto(n.photo) : undefined
+    const photo = blob ? await blobToBase64(await compressImage(blob, 1280, 0.75)) : null
+    const session = n.sessionId ? st.sessions.find((x) => x.id === n.sessionId) : undefined
+    const r = await post(url, {
+      action: 'note_put',
+      token,
+      id: n.id,
+      date: n.date,
+      type: n.kind,
+      repas: n.meal ?? '',
+      seance: session ? session.name : '',
+      texte: n.text.trim(),
+      ...(photo ? { photo } : { sansPhoto: true }),
+    })
+    if (!r.ok) throw new Error(String(r.error ?? 'Envoi de note impossible'))
+    useStore.getState().markAgentNoteSent(n.id, key)
+    sent++
+  }
+  return sent
+}
+
+/** Photos de bilan puis notes pour l'agent de nuit ; une erreur n'arrête pas la synchro. */
+async function uploadExtras(url: string, token: string): Promise<string> {
+  const parts: string[] = []
+  const photos = await uploadPhotosSafe(url, token)
+  if (photos) parts.push(photosText(photos))
+  try {
+    const n = await uploadNotes(url, token)
+    if (n) parts.push(`${n} note${n > 1 ? 's' : ''} pour l’agent de nuit`)
+  } catch {
+    /* on réessaiera à la prochaine synchro */
+  }
+  return parts.join(' · ')
+}
+
 let running: Promise<SyncResult> | null = null
 
 /** Récupère les pas envoyés par le Raccourci iOS puis envoie les modifications locales. */
@@ -322,6 +391,7 @@ async function doSync({ pullOnly }: { pullOnly?: boolean }): Promise<SyncResult>
     return { ok: false, pushed: 0, pulledSteps, message }
   }
   await pullConseils(url, token)
+  await pullNoteResults(url, token)
   if (pullOnly) return { ok: true, pushed: 0, pulledSteps, message: 'Pas à jour' }
 
   const state = useStore.getState()
@@ -332,8 +402,8 @@ async function doSync({ pullOnly }: { pullOnly?: boolean }): Promise<SyncResult>
   const payload = buildPayload(state, snap)
   const contexteKey = hashText(`${todayISO()}|${JSON.stringify(payload.contexte)}|${JSON.stringify(payload.ecarts)}`)
   if (count === 0 && contexteKey === state.sync.contexteKey) {
-    const sent = await uploadPhotosSafe(url, token)
-    return { ok: true, pushed: 0, pulledSteps, message: sent ? photosText(sent) : 'Tout est à jour' }
+    const sent = await uploadExtras(url, token)
+    return { ok: true, pushed: 0, pulledSteps, message: sent || 'Tout est à jour' }
   }
   try {
     const r = await post(url, { action: 'push', token, app: 'forge', version: 1, ...payload })
@@ -346,8 +416,8 @@ async function doSync({ pullOnly }: { pullOnly?: boolean }): Promise<SyncResult>
     const scriptVersion = Number(r.version) || 0
     useStore.getState().setSync({ lastPushAt: Date.now(), lastError: warn ? warn.trim() : null, scriptVersion, contexteKey })
     const old = scriptVersion < SCRIPT_VERSION ? ' · script à mettre à jour' : ''
-    const sent = await uploadPhotosSafe(url, token)
-    return { ok: true, pushed: count, pulledSteps, message: `Synchronisé${warn}${info}${old}${sent ? ` · ${photosText(sent)}` : ''}` }
+    const sent = await uploadExtras(url, token)
+    return { ok: true, pushed: count, pulledSteps, message: `Synchronisé${warn}${info}${old}${sent ? ` · ${sent}` : ''}` }
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Envoi impossible'
     useStore.getState().setSync({ lastError: message })

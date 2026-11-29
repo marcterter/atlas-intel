@@ -976,3 +976,66 @@ test('Photos de bilan : rangées dans le Drive par l’app, lues par l’agent (
   assert.equal(again.recent, null, 'plus de photos récentes : l’agent les réclamera')
   assert.equal(again.dernier, ago(9))
 })
+
+test('Notes pour l’agent de nuit : rangées avec leur photo, lues par l’agent, réponses nettoyées, relues par l’app', async () => {
+  const { tokenIa } = await import('../src/lib/agent.ts')
+  const ia = await tokenIa(TOKEN)
+  const { get, post, tab, drive } = load()
+  const photo = Buffer.from('fausse photo jpeg').toString('base64')
+  assert.equal(post({ action: 'note_put', id: 'n1', date: '2026-11-21', type: 'repas', repas: 'diner', texte: 'pâtes bolo, grosse assiette', photo }).ok, true)
+  assert.equal(post({ action: 'note_put', id: 'n2', date: '2026-11-21', type: 'journee', texte: 'Dormi 6 h, crevé, 2 bières le soir' }).ok, true)
+  assert.equal(post({ action: 'note_put', id: 'n3', date: '2026-11-21', type: 'repas' }).ok, false, 'note vide refusée')
+  assert.equal(post({ action: 'note_put', id: 'n4', date: 'hier', type: 'journee', texte: 'x' }).ok, false, 'date invalide')
+  assert.deepEqual(tab('Notes IA').rows[0], ['ID', 'Date', 'Type', 'Repas', 'Séance', 'Texte', 'Photo', 'Envoyé le', 'Statut', 'Traité le', 'Résultat (JSON)'])
+  assert.equal(drive.files.size, 1)
+
+  // L'app ne peut pas lire les notes « à traiter » avec le jeton de l'agent… et l'agent ne peut pas en écrire.
+  assert.equal(post({ action: 'note_put', token: ia, id: 'x', date: '2026-11-21', type: 'journee', texte: 'x' }).ok, false)
+  const lues = get({ action: 'notes', token: ia })
+  assert.equal(lues.ok, true)
+  assert.deepEqual(lues.notes.map((n: { id: string; type: string; repas: string | null }) => [n.id, n.type, n.repas]), [['n1', 'repas', 'diner'], ['n2', 'journee', null]])
+  assert.equal(Buffer.from(lues.notes[0].photo.data, 'base64').toString(), 'fausse photo jpeg')
+  assert.equal(lues.notes[1].photo, null)
+
+  const r = post({
+    action: 'notes_set',
+    token: ia,
+    resultats: [
+      {
+        id: 'n1',
+        resume: 'Environ 950 kcal.',
+        aliments: [
+          { nom: 'Pâtes cuites', grammes: 350, kcal: 525, proteines: 18, glucides: 105, lipides: 3, fibres: 6, repas: 'diner' },
+          { nom: 'Sauce bolognaise', grammes: 200, kcal: 9999, proteines: 16, glucides: 12, lipides: 14 }, // kcal incohérentes : recalculées
+          { nom: 'Vin rouge', grammes: 250, kcal: 215, proteines: 0, glucides: 2, lipides: 0, doublon: true }, // alcool : kcal gardées
+          { nom: '', grammes: 10, proteines: 1, glucides: 1, lipides: 1 }, // sans nom : écarté
+        ],
+      },
+      { id: 'n2', resume: 'Grosse fatigue notée.', jour: { sommeil: 6, energie: 3, qualiteSommeil: 14, eau: 1.3, note: 'Crevé' }, cardio: { type: 'Marche', minutes: 30 } },
+      { id: 'inconnue', resume: 'x' },
+    ],
+  })
+  assert.deepEqual([r.ok, r.traites, r.inconnus], [true, 2, ['inconnue']])
+  assert.equal([...drive.files.values()][0].trashed, true, 'photo analysée : à la corbeille')
+  assert.deepEqual(get({ action: 'notes', token: ia }).notes, [], 'plus rien à traiter')
+
+  const res = get({ action: 'notes_resultats' }).resultats
+  assert.equal(res.length, 2)
+  const n1 = res.find((x: { id: string }) => x.id === 'n1').resultat
+  assert.deepEqual(n1.aliments.map((a: { nom: string; kcal: number; doublon?: boolean }) => [a.nom, a.kcal, !!a.doublon]), [
+    ['Pâtes cuites', 525, false],
+    ['Sauce bolognaise', 238, false],
+    ['Vin rouge', 215, true],
+  ])
+  const n2 = res.find((x: { id: string }) => x.id === 'n2').resultat
+  assert.deepEqual(n2.jour, { sommeil: 6, energie: 3, eau: 1.25, note: 'Crevé' }, 'qualité hors échelle écartée')
+  assert.deepEqual(n2.cardio, { type: 'Marche', minutes: 30 })
+  assert.equal(get({ action: 'notes_resultats', token: ia }).ok, false, 'réservé à l’app')
+
+  // Note modifiée dans l'app : à retraiter. Supprimée : sa ligne s'en va.
+  post({ action: 'note_put', id: 'n2', date: '2026-11-21', type: 'journee', texte: 'Dormi 6 h, crevé, 3 bières en fait' })
+  assert.deepEqual(get({ action: 'notes', token: ia }).notes.map((n: { id: string }) => n.id), ['n2'])
+  assert.equal(get({ action: 'notes_resultats' }).resultats.length, 1)
+  assert.equal(post({ action: 'note_del', id: 'n1' }).supprime, true)
+  assert.equal(tab('Notes IA').rows.length, 2)
+})

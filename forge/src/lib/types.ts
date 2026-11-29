@@ -409,6 +409,48 @@ export interface RestTimer {
   exerciseUid: string | null
 }
 
+/** Ce que l'agent de nuit reçoit : une photo de repas, un compte rendu dicté de journée ou de séance. */
+export type AgentNoteKind = 'repas' | 'seance' | 'journee'
+
+export interface AgentNote {
+  id: string
+  /** Le jour dont parle la note. */
+  date: ISODate
+  kind: AgentNoteKind
+  meal?: MealId
+  /** Séance concernée (compte rendu de séance). */
+  sessionId?: string
+  text: string
+  /** Photo du repas (stockée sur le téléphone). */
+  photo?: string
+  createdAt: number
+  /** Empreinte de la version envoyée au sheet ; absente tant qu'elle n'est pas partie. */
+  sent?: string
+}
+
+/** Aliment estimé par l'agent de nuit (valeurs pour la quantité mangée). */
+export interface AgentFood {
+  name: string
+  grams: number
+  n: Nutrients
+  meal?: MealId
+  date?: ISODate
+  /** Probablement déjà noté dans le journal : décoché par défaut. */
+  duplicate?: boolean
+}
+
+/** Réponse de l'agent de nuit à une note, appliquée d'un geste dans l'app. */
+export interface AgentNoteResult {
+  id: string
+  /** Quand l'agent l'a traitée (ISO). */
+  at: string
+  summary: string
+  foods: AgentFood[]
+  day?: Partial<Pick<DayLog, 'sleepH' | 'sleepQ' | 'energy' | 'motivation' | 'satiety' | 'digestion' | 'waterL'>> & { note?: string }
+  session?: { note?: string; exercises: { name: string; note: string }[] }
+  cardio?: { type: string; minutes: number }
+}
+
 export interface AppData {
   version: 1
   onboarded: boolean
@@ -440,6 +482,14 @@ export interface AppData {
   programmeVu?: Record<string, 'applique' | 'ignore'>
   /** Macros proposées par l'agent : appliquées ou gardées (clé : semaine analysée). */
   macrosVu?: Record<ISODate, 'applique' | 'garde'>
+  /** Notes pour l'agent de nuit (photos de repas, comptes rendus dictés). */
+  agentNotes?: AgentNote[]
+  /** Réponses de l'agent de nuit (clé : id de la note). */
+  agentResults?: Record<string, AgentNoteResult>
+  /** Réponses appliquées ou ignorées (clé : id de la note). */
+  agentNotesVu?: Record<string, 'applique' | 'ignore'>
+  /** Notes supprimées à retirer aussi du sheet. */
+  agentNotesDel?: string[]
   /** Jour forcé en "entraînement" (true) ou "repos" (false) pour les objectifs. */
   dayType: Record<ISODate, boolean>
   sync: SyncConfig
