@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react'
 import { Icon } from '../../components/Icon.tsx'
 import { Field, NumInput, Sheet, confirmDialog } from '../../components/ui.tsx'
 import { SessionRecap } from '../training/SessionRecap.tsx'
+import { NoteEditor, WaitingNotesLine } from './AgentNotes.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
-import { CARDIO_TYPES, INTENSITY, cardioMinutes, dayCardio, lastCardio, weekCardioMinutes } from '../../lib/cardio.ts'
+import { CARDIO_TYPES, INTENSITY, dayCardio, lastCardio, weekCardioMinutes } from '../../lib/cardio.ts'
 import { fmt, fmtDuration } from '../../lib/format.ts'
 import { relativeDay, todayISO } from '../../lib/date.ts'
 import type { CardioEntry, CardioIntensity, ISODate } from '../../lib/types.ts'
@@ -113,31 +114,42 @@ export function CardioSheet({ date, entry }: { date: ISODate; entry?: CardioEntr
   )
 }
 
-/** Carte « Cardio » d'Aujourd'hui : ce qui est fait ce jour-là (noté ici ou pendant une séance) et le total de la semaine. */
-export function CardioCard({ date }: { date: ISODate }) {
+/**
+ * Carte « Noter » d'Aujourd'hui : cardio, compte rendu dicté et photo de repas d'un geste ; dessous, le
+ * cardio du jour (noté ici ou pendant une séance), le total de la semaine et les notes qui partent cette nuit.
+ */
+export function NoterCard({ date }: { date: ISODate }) {
   const cardio = useStore((s) => s.cardio)
   const sessions = useStore((s) => s.sessions)
   const customExercises = useStore((s) => s.customExercises)
   const coachNote = useStore((s) => s.targets.cardioNote)
   const items = useMemo(() => dayCardio({ cardio, sessions, customExercises }, date), [cardio, sessions, customExercises, date])
   const week = useMemo(() => weekCardioMinutes({ cardio, sessions, customExercises }, date), [cardio, sessions, customExercises, date])
-  const total = cardioMinutes(items)
-  const when = date === todayISO() ? 'aujourd’hui' : 'ce jour-là'
+  const today = todayISO()
 
   return (
     <div className="card">
-      <div className="card-head" style={{ marginBottom: items.length ? 8 : 0 }}>
-        <div className="icon-tile">
-          <Icon name="zap" size={20} />
+      {date <= today ? (
+        <div className="grid-3">
+          <button className="btn soft small noter-btn" onClick={() => ui.push(<CardioSheet date={date} />)}>
+            <Icon name="zap" size={18} />
+            Cardio
+          </button>
+          <button className="btn soft small noter-btn" onClick={() => ui.push(<NoteEditor kind="journee" date={date} />)}>
+            <Icon name="note" size={18} />
+            Compte rendu
+          </button>
+          <button className="btn soft small noter-btn" onClick={() => ui.push(<NoteEditor kind="repas" date={date} />)}>
+            <Icon name="camera" size={18} />
+            Photo repas
+          </button>
         </div>
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="card-title">Cardio</div>
-          <div className="faint small ellipsis">{total ? `${fmtDuration(total * 60_000)} ${when}` : `Pas de cardio ${when}`}</div>
-        </div>
-        <button className="icon-btn accent" onClick={() => ui.push(<CardioSheet date={date} />)} aria-label="Ajouter du cardio">
-          <Icon name="plus" />
+      ) : (
+        <button className="btn soft small block" onClick={() => ui.push(<CardioSheet date={date} />)}>
+          <Icon name="zap" size={18} /> Cardio
         </button>
-      </div>
+      )}
+      {items.length > 0 && <div style={{ height: 8 }} />}
       {items.map((i) => (
         <button
           key={i.id}
@@ -166,6 +178,7 @@ export function CardioCard({ date }: { date: ISODate }) {
           {[week > 0 ? `Cette semaine : ${fmtDuration(week * 60_000)}` : '', coachNote ? `Coach : ${coachNote}` : ''].filter(Boolean).join(' · ')}
         </div>
       )}
+      {date === today && <WaitingNotesLine />}
     </div>
   )
 }

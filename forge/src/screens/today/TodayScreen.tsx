@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Icon } from '../../components/Icon.tsx'
 import { Ring, promptNumber } from '../../components/ui.tsx'
 import { MiniBars } from '../../components/charts.tsx'
@@ -12,16 +12,14 @@ import { StepsSheet } from './StepsSheet.tsx'
 import { SyncChip } from '../profile/SyncChip.tsx'
 import { DayLogCard } from './DayLog.tsx'
 import { DayTypeSwitch, useDayLabel } from '../diet/DayType.tsx'
-import { WeeklyReviewCard } from './WeeklyReview.tsx'
-import { CardioCard } from './Cardio.tsx'
-import { ConseilsCard, PhotosReminder } from './Conseils.tsx'
-import { AgentNotesCard } from './AgentNotes.tsx'
+import { NoterCard } from './Cardio.tsx'
+import { TodayInbox } from './Inbox.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets } from '../../store/selectors.ts'
 import { ui, useUI } from '../../store/ui.ts'
 import { addDays, cap, dayLetter, dayNum, formatLong, lastNDays, relativeDay, todayISO, weekDays } from '../../lib/date.ts'
 import { dayTotals } from '../../lib/nutrition.ts'
-import { weekAverage } from '../../lib/body.ts'
+import { morningPending, weekAverage } from '../../lib/body.ts'
 import { sessionDurationMs, sessionTonnage, sessionWorkSets } from '../../lib/training.ts'
 import { fmt, fmtDuration, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format.ts'
 
@@ -29,10 +27,14 @@ export async function editWeight(date: string) {
   const s = useStore.getState()
   const cur = s.weighins.find((w) => w.date === date)
   const last = [...s.weighins].filter((w) => w.date < date).pop()
+  // Pas encore de pesée ce jour-là : champ vide, la dernière en repère, et « Même poids » d'un geste.
+  const ref = !cur && last ? last : null
   const v = await promptNumber({
     title: `Pesée · ${relativeDay(date)}`,
     hint: 'Le matin, à jeun, après être passé aux toilettes.',
-    initial: cur?.kg ?? last?.kg ?? null,
+    initial: cur?.kg ?? null,
+    placeholder: ref ? fmtKg(ref.kg) : undefined,
+    quick: ref ? { label: `Même poids · ${fmtKg(ref.kg)} kg`, value: ref.kg } : undefined,
     suffix: 'kg',
     decimal: true,
     allowClear: !!cur,
@@ -100,6 +102,7 @@ export function TodayScreen() {
   const stepsGoal = useStore((s) => s.targets.steps)
   const fiberGoal = useStore((s) => s.targets.fiber)
   const weighins = useStore((s) => s.weighins)
+  const daylogs = useStore((s) => s.daylogs)
   const sessions = useStore((s) => s.sessions)
   const routines = useStore((s) => s.routines)
   const custom = useStore((s) => s.customExercises)
@@ -116,9 +119,13 @@ export function TodayScreen() {
   const prevWk = weekAverage(weighins, addDays(date, -7))
   const wkDots = weekDays(date).map((d) => ({ d, on: weighins.some((x) => x.date === d) }))
   const daySessions = sessions.filter((s) => s.date === date)
+  // Une séance déjà faite : les autres restent derrière « Autre séance ».
+  const [moreSessions, setMoreSessions] = useState(false)
 
   const hour = new Date().getHours()
   const hello = hour < 5 ? 'Bonne nuit' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir'
+  // Le matin, tant que la pesée ou la nuit manque, le Ressenti passe en haut (déplacé, jamais en double).
+  const morning = date === today && morningPending(weighins, daylogs, today, hour)
 
   return (
     <div className="screen">
@@ -142,10 +149,8 @@ export function TodayScreen() {
 
         <ActiveSessionBanner />
 
-        {date === today && <WeeklyReviewCard />}
-        {date === today && <ConseilsCard />}
-        {date === today && <AgentNotesCard mode="answers" />}
-        {date === today && <PhotosReminder />}
+        {morning && <DayLogCard date={date} morning />}
+        {date === today && <TodayInbox />}
 
         <button className="card pressable" onClick={() => ui.setTab('diet')}>
           <div className="card-head">
@@ -230,10 +235,8 @@ export function TodayScreen() {
           </button>
         </div>
 
-        <CardioCard date={date} />
-
-        {date === today && <AgentNotesCard mode="capture" />}
-        <DayLogCard date={date} />
+        <NoterCard date={date} />
+        {!morning && <DayLogCard date={date} />}
 
         <div className="card">
           <div className="card-head" style={{ marginBottom: daySessions.length || !active ? 12 : 0 }}>
@@ -251,6 +254,7 @@ export function TodayScreen() {
                 <div className="title">{s.name}</div>
                 <div className="meta">
                   {fmtDuration(sessionDurationMs(s))} · {sessionWorkSets(s)} séries · {fmtTonnage(sessionTonnage(s, custom))}
+                  {!s.note?.trim() && !s.imported && <span className="accent"> · compte rendu à faire</span>}
                 </div>
               </div>
               <span className="badge ok">
@@ -258,8 +262,13 @@ export function TodayScreen() {
               </span>
             </button>
           ))}
-          {date === today && !active && (
-            <div className="chips" style={{ marginTop: daySessions.length ? 8 : 0 }}>
+          {date === today && !active && daySessions.length > 0 && !moreSessions && (
+            <button className="link-btn" style={{ marginTop: 4, minHeight: 44 }} onClick={() => setMoreSessions(true)}>
+              Autre séance
+            </button>
+          )}
+          {date === today && !active && (!daySessions.length || moreSessions) && (
+            <div className="chips wrap" style={{ marginTop: daySessions.length ? 8 : 0 }}>
               {routines.map((r) => (
                 <button key={r.id} className="chip" onClick={() => startRoutine(r.id)}>
                   <Icon name="play" size={12} fill stroke={0} /> {r.name}

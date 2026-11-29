@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Icon } from '../../components/Icon.tsx'
 import { Markdown } from '../../components/Markdown.tsx'
 import { Sheet } from '../../components/ui.tsx'
@@ -6,8 +7,8 @@ import { ui } from '../../store/ui.ts'
 import { addDays, formatShort, startOfWeek, todayISO } from '../../lib/date.ts'
 import { changeKey, describeChange } from '../../lib/programChanges.ts'
 import { describeMacroProposal, proposalIsCurrent, proposalSummary } from '../../lib/macroProposal.ts'
+import { reviewedWeek } from '../../lib/review.ts'
 import type { AiAdvice } from '../../lib/types.ts'
-import { CheckInEditor } from '../progress/Bilan.tsx'
 
 /** Macros proposées par l'agent, encore à trancher (et qui changent vraiment quelque chose). */
 export function useMacrosPending(c: AiAdvice | null): boolean {
@@ -143,15 +144,25 @@ function ProgramProposals({ c }: { c: AiAdvice }) {
         </button>
       )}
       <div className="faint tiny" style={{ marginTop: 6 }}>
-        Tes séances changent dans l’app (pas chez ton coach). « Annuler » juste après pour revenir en arrière.
+        Change tes séances dans l’app, pas chez ton coach · « Annuler » juste après
       </div>
     </div>
   )
 }
 
-/** Conseils complets de l'agent IA du lundi. */
+/**
+ * Conseils complets de l'agent IA du lundi. Les ouvrir vaut lecture ; ce qui attend une réponse
+ * (macros, programme) passe avant le texte.
+ */
 export function ConseilsSheet() {
   const c = useStore((s) => s.conseils)
+  const macrosPending = useMacrosPending(c)
+  const pending = usePendingChanges(c)
+  // Ordre fixé à l'ouverture : ce qu'on vient de trancher ne saute pas sous le texte.
+  const [decideFirst] = useState(() => macrosPending || pending.length > 0)
+  useEffect(() => {
+    if (c && useStore.getState().conseilsVus !== c.semaine) useStore.getState().markConseilsSeen()
+  }, [c?.semaine])
   return (
     <Sheet title="Conseils de la semaine">
       {c ? (
@@ -160,9 +171,20 @@ export function ConseilsSheet() {
             Semaine du {formatShort(c.semaine)} au {formatShort(addDays(c.semaine, 6))}
             {c.date ? ` · rédigés le ${new Date(c.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}` : ''}
           </div>
-          <Markdown text={c.texte} />
-          <AgentMacros c={c} />
-          <ProgramProposals c={c} />
+          {decideFirst ? (
+            <>
+              <div className="section-label">À valider</div>
+              <AgentMacros c={c} />
+              <ProgramProposals c={c} />
+              <Markdown text={c.texte} />
+            </>
+          ) : (
+            <>
+              <Markdown text={c.texte} />
+              <AgentMacros c={c} />
+              <ProgramProposals c={c} />
+            </>
+          )}
           {!!c.exercices?.length && (
             <div>
               <div className="section-label">Dans tes séances</div>
@@ -176,12 +198,9 @@ export function ConseilsSheet() {
                   </div>
                 ))}
               </div>
-              <div className="faint tiny" style={{ marginTop: 6 }}>
-                Chaque conseil s’affiche aussi sous l’objectif de l’exercice, pendant ta séance.
-              </div>
             </div>
           )}
-          <div className="callout small">Rédigés par Claude à partir de tes données (séances, diète, pas, poids, ressenti), de tes notes et de tes photos de bilan. Ce ne sont pas des avis médicaux.</div>
+          <div className="callout small">Rédigés par Claude à partir de tes données · pas un avis médical</div>
         </div>
       ) : (
         <div className="faint">Pas encore de conseils : l’agent passe chaque lundi matin.</div>
@@ -194,94 +213,29 @@ export function ConseilsSheet() {
  * Du vendredi au dimanche : les photos de la semaine pour l'agent du lundi (face, profil, dos et capture
  * myAir), tant qu'aucun bilan avec photos n'a moins de 4 jours.
  */
-export function PhotosReminder() {
+export function usePhotosDue(): boolean {
   const want = useStore((s) => s.settings.photosAgent !== false && s.sync.enabled)
   const recent = useStore((s) => s.checkins.some((c) => c.date >= addDays(todayISO(), -3) && (Object.keys(c.photos).length > 0 || !!c.myair)))
   const day = new Date().getDay()
-  if (!want || recent || ![5, 6, 0].includes(day)) return null
-  return (
-    <button className="card pressable row" style={{ gap: 12, textAlign: 'left', width: '100%' }} onClick={() => ui.push(<CheckInEditor />)}>
-      <div className="icon-tile violet">
-        <Icon name="camera" size={20} />
-      </div>
-      <div className="grow" style={{ minWidth: 0 }}>
-        <div className="bold">Photos de la semaine</div>
-        <div className="faint small">Face, profil, dos et capture myAir avant lundi : l’agent suit ton physique d’une semaine à l’autre.</div>
-      </div>
-      <Icon name="chevron-right" size={18} />
-    </button>
-  )
+  return want && !recent && [5, 6, 0].includes(day)
 }
 
-function pendingLabel(macros: boolean, changes: number): string {
+export function pendingLabel(macros: boolean, changes: number): string {
   const prog = `${changes} changement${changes > 1 ? 's' : ''} de programme`
   if (macros && changes) return `Nouvelles macros et ${prog} à valider`
   return macros ? 'Nouvelles macros à valider' : `${prog} à valider`
 }
 
-/** Carte d'Aujourd'hui : début des conseils de la semaine, jusqu'à ce qu'ils soient lus (et au plus deux semaines). */
-export function ConseilsCard() {
+/**
+ * Où en sont les conseils de la semaine : lus ou non, et ce qui attend encore une réponse. Tant que le
+ * bilan du lundi de l'app n'est pas tranché, c'est lui qui montre les macros de l'agent de sa semaine.
+ */
+export function useConseilsState() {
   const c = useStore((s) => s.conseils)
-  const vus = useStore((s) => s.conseilsVus)
-  const markSeen = useStore((s) => s.markConseilsSeen)
+  const read = useStore((s) => !!c && s.conseilsVus === c.semaine)
   const pending = usePendingChanges(c)
   const macrosPending = useMacrosPending(c)
-  // Le bilan du lundi de l'app montre déjà les macros de l'agent tant qu'il n'est pas tranché.
-  const inReview = useStore((s) => !!c && c.semaine === addDays(startOfWeek(todayISO()), -7) && !s.reviews[startOfWeek(todayISO())])
+  const inReview = useStore((s) => !!c && c.semaine === reviewedWeek(todayISO()) && !s.reviews[startOfWeek(todayISO())])
   const macrosHere = macrosPending && !inReview
-  if (!c || todayISO() > addDays(c.semaine, 14)) return null
-  const toDecide = pending.length > 0 || macrosHere
-  if (vus === c.semaine) {
-    // Conseils lus : il ne reste qu'un rappel de ce qui attend encore une réponse.
-    if (!toDecide) return null
-    return (
-      <button className="card pressable row conseils" style={{ gap: 12, textAlign: 'left', width: '100%' }} onClick={() => ui.push(<ConseilsSheet />)}>
-        <div className="icon-tile violet">
-          <Icon name="bolt" size={20} />
-        </div>
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="bold">Conseils de la semaine</div>
-          <div className="faint small">{pendingLabel(macrosHere, pending.length)}</div>
-        </div>
-        <Icon name="chevron-right" size={18} />
-      </button>
-    )
-  }
-  // Aperçu : les premières lignes (titres et puces), le reste dans « Tout lire ».
-  const lines = c.texte.split('\n').filter((l) => l.trim())
-  const preview = lines.slice(0, 6).join('\n')
-  return (
-    <div className="card conseils">
-      <div className="card-head" style={{ marginBottom: 6 }}>
-        <div className="icon-tile violet">
-          <Icon name="bolt" size={20} />
-        </div>
-        <div className="grow" style={{ minWidth: 0 }}>
-          <div className="card-title">Conseils de la semaine</div>
-          <div className="faint small">Agent IA · semaine du {formatShort(c.semaine)}</div>
-        </div>
-      </div>
-      <Markdown text={preview} />
-      {!!c.exercices?.length && (
-        <div className="faint small" style={{ marginTop: 6 }}>
-          + {c.exercices.length} conseil{c.exercices.length > 1 ? 's' : ''} par exercice, affiché{c.exercices.length > 1 ? 's' : ''} dans tes séances
-        </div>
-      )}
-      {toDecide && (
-        <button className="prog-pending" onClick={() => ui.push(<ConseilsSheet />)}>
-          <Icon name="list" size={14} />
-          <span className="grow">{pendingLabel(macrosHere, pending.length)}</span>
-          <Icon name="chevron-right" size={14} />
-        </button>
-      )}
-      <div className="row" style={{ marginTop: 10 }}>
-        <button className="btn soft grow" onClick={markSeen}>
-          OK, vu
-        </button>
-        <button className="btn grow" onClick={() => ui.push(<ConseilsSheet />)}>
-          {lines.length > 6 ? 'Tout lire' : 'Ouvrir'}
-        </button>
-      </div>
-    </div>
-  )
+  return { c, read, macrosHere, pending, toDecide: pending.length > 0 || macrosHere }
 }

@@ -1,4 +1,4 @@
-import type { ISODate, StepsDay, WeighIn } from './types.ts'
+import type { DayLog, ISODate, StepsDay, WeighIn } from './types.ts'
 import { addDays, startOfWeek, weekDays } from './date.ts'
 
 export function weighInOn(list: WeighIn[], date: ISODate): WeighIn | undefined {
@@ -20,6 +20,11 @@ export function weeklyAverages(list: WeighIn[], ref: ISODate, n = 12): { week: I
     const week = addDays(start, -7 * (n - 1 - i))
     return { week, ...weekAverage(list, week) }
   })
+}
+
+/** Avant 14 h, tant que la pesée ou la durée de sommeil du jour manque : la carte Ressenti passe en haut d'Aujourd'hui. */
+export function morningPending(weighins: WeighIn[], daylogs: Record<ISODate, DayLog>, today: ISODate, hour: number): boolean {
+  return hour < 14 && (!weighins.some((w) => w.date === today) || daylogs[today]?.sleepH == null)
 }
 
 export function latestWeight(list: WeighIn[], upTo?: ISODate): WeighIn | undefined {

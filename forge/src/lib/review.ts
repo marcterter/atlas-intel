@@ -15,6 +15,46 @@ export const RATES: Record<Goal, { min: number; max: number }> = {
 /** Pesées minimum par semaine pour comparer deux moyennes. */
 export const MIN_WEIGHINS = 3
 
+/** Semaine analysée le lundi (par l'app comme par l'agent IA) : celle d'avant la semaine de `today`. */
+export function reviewedWeek(today: ISODate): ISODate {
+  return addDays(startOfWeek(today), -7)
+}
+
+/**
+ * Lignes « Bilan du lundi » et « Conseils de l’agent » de la boîte « À valider ». Les conseils vivent
+ * deux semaines, tant qu'ils ne sont pas lus ou qu'il reste à trancher ; ceux de la semaine du bilan
+ * se rangent dans le bilan (une seule ligne) tant que celui-ci attend une réponse.
+ */
+export function mondayRows(input: {
+  reviewDue: boolean
+  reviewFrom: ISODate
+  conseils: { semaine: ISODate } | null
+  conseilsRead: boolean
+  conseilsToDecide: boolean
+  today: ISODate
+}): { bilan: boolean; merged: boolean; conseils: boolean } {
+  const c = input.conseils
+  const live = !!c && input.today <= addDays(c.semaine, 14) && (!input.conseilsRead || input.conseilsToDecide)
+  const merged = input.reviewDue && live && c?.semaine === input.reviewFrom
+  return { bilan: input.reviewDue, merged, conseils: live && !merged }
+}
+
+/**
+ * Le « Cap » des conseils de l'agent (les lignes sous `## Cap`, jusqu'au titre suivant) ; sans cette
+ * section, les 3 premières lignes non vides.
+ */
+export function capSection(texte: string): string {
+  const lines = texte.replace(/\r/g, '').split('\n')
+  const start = lines.findIndex((l) => /^##\s*Cap/.test(l.trim()))
+  if (start >= 0) {
+    const rest = lines.slice(start + 1)
+    const end = rest.findIndex((l) => l.trim().startsWith('## '))
+    const cap = (end >= 0 ? rest.slice(0, end) : rest).filter((l) => l.trim())
+    if (cap.length) return cap.join('\n')
+  }
+  return lines.filter((l) => l.trim()).slice(0, 3).join('\n')
+}
+
 export type ReviewKind = 'manque' | 'ok' | 'diete' | 'ajuste'
 
 export interface WeekReview {
@@ -92,7 +132,7 @@ export function weekReview(input: {
 }): WeekReview {
   const { goal, targets } = input
   const monday = startOfWeek(input.today)
-  const from = addDays(monday, -7)
+  const from = reviewedWeek(input.today)
   const to = addDays(monday, -1)
   const kgIn = (a: ISODate, b: ISODate) => input.weighins.filter((w) => w.date >= a && w.date <= b).map((w) => w.kg)
   const cur = kgIn(from, to)

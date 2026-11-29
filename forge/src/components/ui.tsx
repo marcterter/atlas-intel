@@ -154,6 +154,9 @@ export function menuDialog(title: string | null, items: MenuItem[]): Promise<str
   })
 }
 
+/** Tout sélectionner : ce qu'on tape remplace la valeur affichée au lieu de s'y ajouter. */
+const selectAll = (el: HTMLInputElement) => el.setSelectionRange(0, el.value.length)
+
 function NumberPrompt({
   title,
   hint,
@@ -162,6 +165,8 @@ function NumberPrompt({
   decimal,
   onDone,
   allowClear,
+  placeholder = '0',
+  quick,
 }: {
   title: string
   hint?: ReactNode
@@ -169,12 +174,20 @@ function NumberPrompt({
   suffix?: string
   decimal?: boolean
   allowClear?: boolean
+  placeholder?: string
+  /** Valeur proposée d'un geste sous le champ (« Même poids · 76,7 kg »). */
+  quick?: { label: string; value: number }
   onDone: (v: number | null | undefined) => void
 }) {
   const [raw, setRaw] = useState(initial != null ? String(initial).replace('.', ',') : '')
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    const t = setTimeout(() => ref.current?.focus(), 60)
+    const t = setTimeout(() => {
+      const el = ref.current
+      if (!el) return
+      el.focus()
+      selectAll(el)
+    }, 60)
     return () => clearTimeout(t)
   }, [])
   const value = parseNum(raw)
@@ -196,10 +209,20 @@ function NumberPrompt({
           inputMode={decimal ? 'decimal' : 'numeric'}
           value={raw}
           onChange={(e) => setRaw(e.target.value)}
-          placeholder="0"
+          // iOS replace le curseur au toucher : on resélectionne à l'image suivante.
+          onFocus={(e) => {
+            const el = e.currentTarget
+            requestAnimationFrame(() => selectAll(el))
+          }}
+          placeholder={placeholder}
         />
         {suffix && <em>{suffix}</em>}
       </div>
+      {quick && (
+        <button type="button" className="btn soft small" style={{ alignSelf: 'flex-start' }} onClick={() => onDone(quick.value)}>
+          {quick.label}
+        </button>
+      )}
       <div className="row">
         {allowClear && initial != null ? (
           <button type="button" className="btn danger grow" onClick={() => onDone(null)}>
@@ -226,6 +249,8 @@ export function promptNumber(opts: {
   suffix?: string
   decimal?: boolean
   allowClear?: boolean
+  placeholder?: string
+  quick?: { label: string; value: number }
 }): Promise<number | null | undefined> {
   return new Promise((resolve) => {
     const { openDialog, closeDialog } = useUI.getState()

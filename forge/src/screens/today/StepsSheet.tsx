@@ -79,7 +79,7 @@ export function StepsSheet({ date }: { date: string }) {
         {configured ? (
           <div className="card stack">
             <div className="small muted">
-              Ton Raccourci iOS lit tes pas dans Santé (iPhone + Apple Watch) et les envoie à ton Google Sheet. L’app les récupère à chaque ouverture.
+              Ton Raccourci iOS envoie tes pas de Santé à ton Google Sheet.
               {lastPull ? ` Dernière vérification ${timeAgo(lastPull)}.` : ''}
             </div>
             <div className="grid-2">
@@ -98,7 +98,7 @@ export function StepsSheet({ date }: { date: string }) {
           </div>
         ) : (
           <div className="callout">
-            Pour que tes pas remontent tout seuls, relie d’abord ton Google Sheet (Profil → Synchronisation), puis crée le Raccourci iOS.{' '}
+            Pour que tes pas remontent tout seuls, relie d’abord ton Google Sheet (Profil → Google Sheets), puis crée le Raccourci iOS.{' '}
             <button className="link-btn" onClick={() => ui.push(<ShortcutGuide />)}>
               Voir le guide
             </button>

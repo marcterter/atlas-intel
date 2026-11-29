@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Sheet, confirmDialog } from "../../components/ui.tsx";
 import { Icon } from "../../components/Icon.tsx";
 import { usePhotoUrl } from "../progress/Bilan.tsx";
@@ -14,6 +14,7 @@ import { isConfigured, syncNow } from "../../lib/sync.ts";
 import {
   dayPatch,
   NOTE_KIND_LABEL,
+  noteKey,
   resultDay,
   sessionForNote,
   sessionPart,
@@ -338,74 +339,106 @@ export function NoteEditor({
   );
 }
 
-/**
- * Sur Aujourd'hui. `answers` (en haut) : les réponses de la nuit à appliquer, rien s'il n'y en a pas.
- * `capture` (plus bas) : les notes en attente et de quoi en ajouter.
- */
-export function AgentNotesCard({ mode }: { mode: "answers" | "capture" }) {
+/** Réponses de l'agent de nuit pas encore appliquées ni ignorées, de la plus ancienne à la plus récente. */
+export function useNightAnswers(): AgentNote[] {
   const notes = useStore((s) => s.agentNotes ?? []);
   const results = useStore((s) => s.agentResults ?? {});
   const vu = useStore((s) => s.agentNotesVu ?? {});
-  const answered =
-    mode === "answers"
-      ? notes
-          .filter((n) => results[n.id] && !vu[n.id])
-          .sort(
-            (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt,
-          )
-      : [];
-  const waiting =
-    mode === "capture"
-      ? notes
-          .filter((n) => !results[n.id] && !vu[n.id])
-          .sort((a, b) => b.createdAt - a.createdAt)
-      : [];
-  if (mode === "answers" && !answered.length) return null;
+  return useMemo(
+    () =>
+      notes
+        .filter((n) => results[n.id] && !vu[n.id])
+        .sort(
+          (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt,
+        ),
+    [notes, results, vu],
+  );
+}
+
+/** Notes qui attendent la nuit (pas encore de réponse), la plus récente d'abord. */
+function useWaitingNotes(): AgentNote[] {
+  const notes = useStore((s) => s.agentNotes ?? []);
+  const results = useStore((s) => s.agentResults ?? {});
+  const vu = useStore((s) => s.agentNotesVu ?? {});
+  return useMemo(
+    () =>
+      notes
+        .filter((n) => !results[n.id] && !vu[n.id])
+        .sort((a, b) => b.createdAt - a.createdAt),
+    [notes, results, vu],
+  );
+}
+
+/** Les réponses de la nuit, ouvertes depuis « À valider » ; se ferme après la dernière. */
+export function NightAnswersSheet() {
+  const answered = useNightAnswers();
+  const results = useStore((s) => s.agentResults ?? {});
+  const closed = useRef(false);
+  useEffect(() => {
+    if (answered.length || closed.current) return;
+    closed.current = true;
+    ui.pop();
+  }, [answered.length]);
   return (
-    <div className="card agent-notes">
-      <div className="card-head">
-        <div className="icon-tile">
-          <Icon name="bolt" size={20} />
-        </div>
-        <div className="grow">
-          <div className="bold">Agent de nuit</div>
-          <div className="faint small">
-            {mode === "answers"
-              ? `Analysé cette nuit · ${answered.length} réponse${answered.length > 1 ? "s" : ""} à appliquer`
-              : "Photo de repas ou compte rendu dicté, analysés pendant la nuit"}
-          </div>
-        </div>
-      </div>
+    <Sheet title="Agent de nuit">
       <div className="stack">
+        <div className="faint small">
+          Analysé cette nuit · {answered.length} réponse
+          {answered.length > 1 ? "s" : ""} à appliquer
+        </div>
         {answered.map((n) => (
           <ResultBlock key={n.id} note={n} result={results[n.id]} />
         ))}
-        {waiting.length > 0 && (
-          <div className="stack" style={{ gap: 6 }}>
-            <div className="tiny faint">En attente pour cette nuit</div>
-            {waiting.slice(0, 6).map((n) => (
-              <WaitingRow key={n.id} n={n} />
-            ))}
-          </div>
+      </div>
+    </Sheet>
+  );
+}
+
+/** Sur Aujourd'hui (carte « Noter ») : les notes qui partent cette nuit, en une ligne. */
+export function WaitingNotesLine() {
+  const waiting = useWaitingNotes();
+  if (!waiting.length) return null;
+  const n = waiting.length;
+  const unsent = waiting.filter((x) => x.sent !== noteKey(x)).length;
+  const s = (k: number) => (k > 1 ? "s" : "");
+  return (
+    <button
+      className="list-item"
+      style={{ padding: "8px 0 0", minHeight: 44, marginTop: 10 }}
+      onClick={() => ui.push(<WaitingNotesSheet />)}
+    >
+      <span className="grow small ellipsis">
+        {n} note{s(n)} pour l’agent de nuit
+        {unsent > 0 && (
+          <span className="faint">
+            {" "}
+            · {unsent < n ? `${unsent} ` : ""}pas encore envoyée
+            {s(unsent < n ? unsent : n)}
+          </span>
         )}
-        {mode === "capture" && (
-          <div className="grid-2">
-            <button
-              className="btn soft small"
-              onClick={() => ui.push(<NoteEditor kind="journee" />)}
-            >
-              <Icon name="note" size={18} /> Compte rendu
-            </button>
-            <button
-              className="btn soft small"
-              onClick={() => ui.push(<NoteEditor kind="repas" />)}
-            >
-              <Icon name="camera" size={18} /> Photo de repas
-            </button>
-          </div>
+      </span>
+      <Icon name="chevron-right" size={16} />
+    </button>
+  );
+}
+
+/** Toutes les notes en attente ; chacune s'ouvre pour la modifier ou la supprimer. */
+export function WaitingNotesSheet() {
+  const waiting = useWaitingNotes();
+  return (
+    <Sheet title="Pour cette nuit">
+      <div className="stack" style={{ gap: 6 }}>
+        <div className="faint small">
+          L’agent de nuit les analyse ; touche une note pour la modifier.
+        </div>
+        {waiting.map((n) => (
+          <WaitingRow key={n.id} n={n} />
+        ))}
+        {!waiting.length && (
+          <div className="faint small">Plus rien en attente.</div>
         )}
       </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -435,7 +468,9 @@ function WaitingRow({ n }: { n: AgentNote }) {
         </span>
         <span className="tiny faint ellipsis">{n.text || "Photo seule"}</span>
       </span>
-      <span className="tiny faint">{n.sent ? "envoyée" : "sur le tél."}</span>
+      <span className="tiny faint">
+        {n.sent === noteKey(n) ? "envoyée" : "sur le tél."}
+      </span>
     </button>
   );
 }
