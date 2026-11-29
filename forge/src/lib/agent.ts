@@ -1,11 +1,12 @@
 // Agent IA du lundi : jeton limité (lire la semaine, déposer des conseils) et contexte envoyé au sheet.
 import { findExercise, MUSCLE_LABEL, normalize } from '../data/exercises.ts'
-import { addDays } from './date.ts'
+import { addDays, startOfWeek } from './date.ts'
 import { GOALS, MEAL_LABEL, ageFrom } from './nutrition.ts'
 import { latestWeight } from './body.ts'
-import { setLabel, setsByMuscle } from './training.ts'
+import { isWorkSet, setLabel, setsByMuscle } from './training.ts'
 import { parseMacroProposal } from './macroProposal.ts'
-import type { AiAdvice, AppData, ISODate, ProgramChange, ProgramChangeType, ReviewDecision } from './types.ts'
+import { sessionForNote } from './agentNotes.ts'
+import type { AiAdvice, AppData, ISODate, ProgramChange, ProgramChangeType, ReviewDecision, SetType } from './types.ts'
 
 /** SHA-256("forge-ia:" + jeton) en base64 URL, 24 caractères : le même calcul que le script (tokenIa_). */
 export async function tokenIa(token: string): Promise<string> {
@@ -98,69 +99,121 @@ function volumeByMuscle(sessions: AppData['sessions'], custom: AppData['customEx
 /** Une note écrite dans l'app, telle que l'agent la reçoit. */
 export interface AgentNote {
   date: ISODate
-  /** Où elle a été écrite : « Ressenti du jour », « Séance Lower B », « Curl marteau · Lower B », « Bilan ». */
+  /**
+   * Où elle a été écrite : « Ressenti du jour », « Séance Lower B », « Curl marteau · Lower B », « Bilan »,
+   * « Compte rendu de séance Lower B », « Compte rendu de la journée », « Repas en photo (dîner) ».
+   */
   ou: string
   texte: string
-  /** Note d'exercice : les séries faites ce jour-là (« 14 × 10, 14 × 9 »), pour relier la note à la perf. */
+  /** Note d'exercice : les séries de travail faites ce jour-là (« 14 × 10, 14 × 9 (échec) »), pour relier la note à la perf. */
   series?: string
+  /** Note d'exercice : l'exercice du programme qu'il a remplacé ce jour-là (machine prise, rattrapage). */
+  remplace?: string
+  /** Compte rendu dicté dont il a appliqué la réponse de l'agent de nuit : l'essentiel est déjà recopié dans ses notes du jour. */
+  dicte?: 'appliqué'
 }
+
+type NoteKind = 'dicte' | 'seance' | 'exercice' | 'jour' | 'bilan' | 'repas'
 
 const NOTE_MAX = 300
-/** Le contexte tient dans une seule cellule du sheet (50 000 caractères au plus) : on reste très en dessous. */
-const NOTES_BUDGET = 6000
+/** Semaine analysée (et jours d'après) : presque en entier, selon la sorte de note. */
+const FRESH_MAX: Record<NoteKind, number> = { dicte: 1500, seance: 1500, exercice: 500, jour: 400, bilan: 600, repas: 200 }
+/** Semaines d'avant : le fil, en bref (assez pour voir ce qui revient). */
+const OLD_MAX = 160
+/** Mesuré en JSON : le contexte tient dans une seule cellule du sheet (50 000 caractères au plus). */
+const NOTES_BUDGET = 24000
+/** Au-delà de 50 000 caractères, la cellule refuse le contexte et toute la synchro échoue : on garde de la marge. */
+const CONTEXTE_MAX = 45000
 
-const clip = (t: string) => {
+const clip = (t: string, max = NOTE_MAX) => {
   const x = t.trim().replace(/\s+/g, ' ')
-  return x.length > NOTE_MAX ? `${x.slice(0, NOTE_MAX - 1)}…` : x
+  return x.length > max ? `${x.slice(0, max - 1)}…` : x
 }
 
+/** Lundi de la dernière semaine complète : le même le dimanche soir et le lundi matin. */
+export function analysedWeekStart(today: ISODate): ISODate {
+  return addDays(startOfWeek(addDays(today, 1)), -7)
+}
+
+const SET_SUFFIX: Partial<Record<SetType, string>> = { echec: ' (échec)', degressive: ' (dégressive)' }
+
 /**
- * Tout ce que tu as écrit ces dernières semaines, du plus récent au plus ancien : notes de séance et
- * d'exercice, ressenti du jour, bilans. L'agent du lundi s'appuie dessus (douleur, fatigue, machine prise…).
+ * Tout ce que tu as écrit ou dicté ces dernières semaines, du plus récent au plus ancien : notes de séance et
+ * d'exercice, ressenti du jour, bilans, comptes rendus et légendes des photos de repas. L'agent du lundi s'appuie
+ * dessus (douleur, fatigue, machine prise…). La semaine analysée arrive presque en entier, les semaines d'avant
+ * en bref.
  */
-export function recentNotes(s: Pick<AppData, 'sessions' | 'daylogs' | 'checkins' | 'customExercises'> & Partial<Pick<AppData, 'agentNotes'>>, today: ISODate, days = 28): AgentNote[] {
+export function recentNotes(
+  s: Pick<AppData, 'sessions' | 'daylogs' | 'checkins' | 'customExercises'> & Partial<Pick<AppData, 'agentNotes' | 'agentNotesVu'>>,
+  today: ISODate,
+  days = 28,
+): AgentNote[] {
   const since = addDays(today, -days)
+  const fresh = analysedWeekStart(today)
   const inRange = (d: ISODate) => d >= since && d <= today
-  const all: AgentNote[] = []
+  const all: { kind: NoteKind; note: AgentNote }[] = []
   const sessions = s.sessions.filter((x) => !x.imported && inRange(x.date)).sort((a, b) => a.startedAt - b.startedAt)
   for (const x of sessions) {
-    if (x.note?.trim()) all.push({ date: x.date, ou: `Séance ${x.name}`, texte: clip(x.note) })
+    if (x.note?.trim()) all.push({ kind: 'seance', note: { date: x.date, ou: `Séance ${x.name}`, texte: x.note } })
     for (const ex of x.exercises) {
       if (!ex.note?.trim()) continue
       const exo = findExercise(ex.exerciseId, s.customExercises)
+      // Séries de travail seulement : un échauffement se lirait comme une baisse de perf.
       const series = ex.sets
-        .filter((st) => st.done)
-        .map((st) => setLabel(st, exo.kind))
+        .filter(isWorkSet)
+        .map((st) => setLabel(st, exo.kind) + (SET_SUFFIX[st.type] ?? ''))
         .join(', ')
+      const remplace = ex.replacedFrom
+        ? findExercise(ex.replacedFrom, s.customExercises).name
+        : ex.pour && !sameName(ex.pour.target, exo.name)
+          ? ex.pour.target
+          : ''
       all.push({
-        date: x.date,
-        ou: `${exo.name} · ${x.name}${ex.pour ? ` (rattrapage ${ex.pour.session})` : ''}`,
-        texte: clip(ex.note),
-        ...(series ? { series } : {}),
+        kind: 'exercice',
+        note: {
+          date: x.date,
+          ou: `${exo.name} · ${x.name}${ex.pour ? ` (rattrapage ${ex.pour.session})` : ''}`,
+          texte: ex.note,
+          ...(series ? { series } : {}),
+          ...(remplace ? { remplace } : {}),
+        },
       })
     }
   }
   for (const log of Object.values(s.daylogs)) {
-    if (inRange(log.date) && log.note?.trim()) all.push({ date: log.date, ou: 'Ressenti du jour', texte: clip(log.note) })
+    if (inRange(log.date) && log.note?.trim()) all.push({ kind: 'jour', note: { date: log.date, ou: 'Ressenti du jour', texte: log.note } })
   }
   for (const c of s.checkins) {
-    if (inRange(c.date) && c.note?.trim()) all.push({ date: c.date, ou: 'Bilan', texte: clip(c.note) })
+    if (inRange(c.date) && c.note?.trim()) all.push({ kind: 'bilan', note: { date: c.date, ou: 'Bilan', texte: c.note } })
   }
   // Comptes rendus dictés et légendes des photos de repas (pour l'agent de nuit) : l'agent du lundi les lit aussi.
   for (const n of s.agentNotes ?? []) {
-    if (!inRange(n.date) || !n.text.trim()) continue
-    const session = n.sessionId ? s.sessions.find((x) => x.id === n.sessionId) : undefined
-    const ou = n.kind === 'repas' ? `Repas en photo (${MEAL_LABEL[n.meal ?? 'diner'].toLowerCase()})` : n.kind === 'seance' ? `Compte rendu de séance${session ? ` ${session.name}` : ''}` : 'Compte rendu de la journée'
-    all.push({ date: n.date, ou, texte: clip(n.text) })
+    // Copie du compte rendu écrit sur la séance : la note de séance l'apporte déjà.
+    if (n.fromSessionNote || !inRange(n.date) || !n.text.trim()) continue
+    if (n.kind === 'repas') {
+      all.push({ kind: 'repas', note: { date: n.date, ou: `Repas en photo (${MEAL_LABEL[n.meal ?? 'diner'].toLowerCase()})`, texte: n.text } })
+      continue
+    }
+    const session = n.kind === 'seance' ? sessionForNote(n, s.sessions) : null
+    const ou = n.kind === 'seance' ? `Compte rendu de séance${session ? ` ${session.name}` : ''}` : 'Compte rendu de la journée'
+    const dicte = s.agentNotesVu?.[n.id] === 'applique' ? { dicte: 'appliqué' as const } : {}
+    all.push({ kind: 'dicte', note: { date: n.date, ou, texte: n.text, ...dicte } })
   }
   // Du plus récent au plus ancien (tri stable : dans une journée, les séances gardent leur ordre).
-  all.sort((a, b) => b.date.localeCompare(a.date))
+  all.sort((a, b) => b.note.date.localeCompare(a.note.date))
   const out: AgentNote[] = []
   let size = 0
-  for (const n of all) {
-    size += n.ou.length + n.texte.length + (n.series?.length ?? 0)
-    if (size > NOTES_BUDGET) break
-    out.push(n)
+  // 1. La semaine analysée (et les jours d'après), presque en entier ; 2. les semaines d'avant, en bref et sans
+  // les légendes de repas. Une note qui ne tient plus est sautée : les suivantes, plus courtes, passent encore.
+  for (const recent of [true, false]) {
+    for (const { kind, note } of all) {
+      if (note.date >= fresh !== recent || (!recent && kind === 'repas')) continue
+      const n = { ...note, texte: clip(note.texte, recent ? FRESH_MAX[kind] : OLD_MAX) }
+      const cost = JSON.stringify(n).length + 1
+      if (size + cost > NOTES_BUDGET) continue
+      size += cost
+      out.push(n)
+    }
   }
   return out
 }
@@ -188,11 +241,11 @@ export function buildContexte(
     AppData,
     'profile' | 'targets' | 'routines' | 'customExercises' | 'weighins' | 'sessions' | 'daylogs' | 'checkins' | 'programmeVu' | 'reviews' | 'macrosVu'
   > &
-    Partial<Pick<AppData, 'agentNotes'>>,
+    Partial<Pick<AppData, 'agentNotes' | 'agentNotesVu'>>,
   today: ISODate,
 ) {
   const w = latestWeight(s.weighins)
-  return {
+  const ctx = {
     objectif: GOALS[s.profile.goal].label,
     // Ce que tu vises, en tes mots (Profil → Mon profil → Mon projet).
     projet: s.profile.projet?.trim() ? clip(s.profile.projet).slice(0, NOTE_MAX) : null,
@@ -232,4 +285,7 @@ export function buildContexte(
     decisionsMacros: macroDecisions(s, today),
     notes: recentNotes(s, today),
   }
+  // Une seule cellule du sheet : au-delà de 50 000 caractères, l'envoi échoue et bloque toute la synchro.
+  while (JSON.stringify(ctx).length > CONTEXTE_MAX && ctx.notes.length) ctx.notes.pop()
+  return ctx
 }

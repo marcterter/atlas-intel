@@ -426,6 +426,8 @@ export interface AgentNote {
   createdAt: number
   /** Empreinte de la version envoyée au sheet ; absente tant qu'elle n'est pas partie. */
   sent?: string
+  /** Copie, faite par l’app, du compte rendu écrit sur la séance (Session.note) pour l’agent de nuit : la séance fait foi. */
+  fromSessionNote?: boolean
 }
 
 /** Aliment estimé par l'agent de nuit (valeurs pour la quantité mangée). */

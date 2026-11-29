@@ -11,7 +11,7 @@ import { weekAverage } from './body.ts'
 import { addDays, todayISO } from './date.ts'
 import { deletePhoto, getPhoto } from '../store/persist.ts'
 import { compressImage } from './device.ts'
-import { noteKey, notesToSend, parseNoteResult } from './agentNotes.ts'
+import { noteKey, notesToSend, parseNoteResult, sessionForNote } from './agentNotes.ts'
 import type { AgentNoteResult, DirtyState, ISODate, PhotoSlot, Session, StepsDay } from './types.ts'
 
 const r1 = (n: number) => Math.round(n * 10) / 10
@@ -114,7 +114,10 @@ export function buildSession(s: State, x: Session) {
       return {
         nom: exo.name,
         groupe: MUSCLE_LABEL[exo.muscle],
-        resume: work.map((st) => setLabel(st, exo.kind)).join(', '),
+        // Toutes les séries faites, échauffements marqués « É », échec et dégressive notés.
+        resume: work
+          .map((st) => (st.type === 'echauffement' ? 'É ' : '') + setLabel(st, exo.kind) + (st.type === 'echec' ? ' (échec)' : st.type === 'degressive' ? ' (dégressive)' : ''))
+          .join(', '),
         perf: formatPerf(ex.sets, exo.kind),
         // Un rattrapage se compare à la même séance (jour du coach) que celle qu'il rattrape.
         progres: progressLabel(ex, exo.kind, s.sessions.filter((y) => y.id !== x.id), x.startedAt, ex.pour?.coachDay ?? x.coachDay),
@@ -322,7 +325,7 @@ async function uploadNotes(url: string, token: string): Promise<number> {
     const key = noteKey(n)
     const blob = n.photo ? await getPhoto(n.photo) : undefined
     const photo = blob ? await blobToBase64(await compressImage(blob, 1280, 0.75)) : null
-    const session = n.sessionId ? st.sessions.find((x) => x.id === n.sessionId) : undefined
+    const session = n.kind === 'seance' ? sessionForNote(n, st.sessions) : null
     const r = await post(url, {
       action: 'note_put',
       token,
