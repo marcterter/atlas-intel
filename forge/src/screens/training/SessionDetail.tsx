@@ -1,5 +1,5 @@
 import { Sheet, confirmDialog, menuDialog, promptNumber, promptText } from '../../components/ui.tsx'
-import { lastSetAt, suggestedEnd } from '../../lib/sessionOps.ts'
+import { lastSetAt, suggestedEnd, updateExercise } from '../../lib/sessionOps.ts'
 import { coachPlanFor, linkSessionToDay, shortCoachDay } from '../../lib/coachMap.ts'
 import { countForLabel, refreshLaterMakeUps } from '../../lib/makeup.ts'
 import { Icon } from '../../components/Icon.tsx'
@@ -10,7 +10,18 @@ import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { exerciseVolume, sessionDurationMs, sessionTonnage, sessionWorkSets, setLabel } from '../../lib/training.ts'
 import { fmtClock, fmtDuration, fmtTonnage } from '../../lib/format.ts'
-import { cap, formatLong } from '../../lib/date.ts'
+import { addDays, cap, formatLong, todayISO } from '../../lib/date.ts'
+import { noteStatus, notesForSession, type NoteStatus } from '../../lib/agentNotes.ts'
+import { commitDebrief } from './debrief.ts'
+
+/** Où en est le compte rendu chez l'agent de nuit. */
+const STATUS_LABEL: Record<NoteStatus, string> = {
+  tel: 'pas encore envoyé',
+  envoye: 'envoyé · analysé cette nuit',
+  reponse: 'réponse à appliquer sur Aujourd’hui',
+  applique: 'rangé par exercice ✓',
+  ignore: 'réponse ignorée',
+}
 
 export function SessionDetail({ sessionId }: { sessionId: string }) {
   const session = useStore((s) => s.sessions.find((x) => x.id === sessionId))
@@ -19,6 +30,10 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
   const deleteSession = useStore((s) => s.deleteSession)
   const routines = useStore((s) => s.routines)
   const saveRoutine = useStore((s) => s.saveRoutine)
+  const sessions = useStore((s) => s.sessions)
+  const agentNotes = useStore((s) => s.agentNotes)
+  const results = useStore((s) => s.agentResults)
+  const vu = useStore((s) => s.agentNotesVu)
 
   if (!session) {
     return (
@@ -70,17 +85,53 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
     }
   }
 
+  // Le compte rendu de la séance : un seul champ (Session.note), écrit ou dicté au micro du clavier.
+  const editDebrief = async () => {
+    const note = await promptText({
+      title: 'Compte rendu de la séance',
+      initial: session.note ?? '',
+      multiline: true,
+      placeholder: 'Sensations, douleurs, machine prise, RIR réel… Le micro du clavier marche pour dicter.',
+    })
+    if (note === undefined) return
+    updateSession(session.id, (s) => ({ ...s, note }))
+    commitDebrief(session.id)
+  }
+
+  const editExerciseNote = async (uid: string, name: string, initial: string | undefined) => {
+    const v = await promptText({ title: `Note · ${name}`, initial: initial ?? '', multiline: true, placeholder: 'Sensations, réglages machine, douleur…' })
+    if (v !== undefined) updateSession(session.id, (s) => updateExercise(s, uid, { note: v.trim() || undefined }))
+  }
+  // Des <span role="button"> : la carte de l'exercice est déjà un bouton (qui ouvre sa progression).
+  const noteTap = (uid: string, name: string, initial: string | undefined) => ({
+    onClick: (e: React.MouseEvent) => {
+      e.stopPropagation()
+      void editExerciseNote(uid, name, initial)
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        e.stopPropagation()
+        void editExerciseNote(uid, name, initial)
+      }
+    },
+  })
+
+  const notes = agentNotes ?? []
+  const mirror = notes.find((n) => n.fromSessionNote && n.sessionId === session.id)
+  const dictated = notesForSession(notes, session, sessions).filter((n) => !n.fromSessionNote)
+  const status = (n: (typeof notes)[number]) => STATUS_LABEL[noteStatus(n, results ?? {}, vu ?? {})]
+  const canWriteDebrief = !session.imported && session.date >= addDays(todayISO(), -2)
+
   const more = async () => {
     const c = await menuDialog(null, [
       { id: 'rename', label: 'Renommer', icon: 'pencil' },
-      { id: 'note', label: 'Note de séance', icon: 'note' },
-      { id: 'dictate', label: 'Compte rendu pour l’agent de nuit', icon: 'zap' },
+      { id: 'note', label: 'Compte rendu de la séance', icon: 'note' },
       { id: 'duration', label: 'Corriger la durée', icon: 'clock' },
       ...(canLink ? [{ id: 'link', label: 'Compter pour un jour du programme', icon: 'calendar' }] : []),
       { id: 'delete', label: 'Supprimer la séance', icon: 'trash', danger: true },
     ])
     if (c === 'link') await linkToDay()
-    if (c === 'dictate') ui.push(<NoteEditor kind="seance" date={session.date} sessionId={session.id} />)
     if (c === 'duration') {
       const min = await promptNumber({
         title: 'Durée de la séance',
@@ -95,10 +146,7 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
       const name = await promptText({ title: 'Nom', initial: session.name })
       if (name?.trim()) updateSession(session.id, (s) => ({ ...s, name: name.trim() }))
     }
-    if (c === 'note') {
-      const note = await promptText({ title: 'Note de séance', initial: session.note ?? '', multiline: true })
-      if (note !== undefined) updateSession(session.id, (s) => ({ ...s, note }))
-    }
+    if (c === 'note') await editDebrief()
     if (c === 'delete' && (await confirmDialog({ title: 'Supprimer cette séance ?', message: 'Elle sera aussi retirée du sheet à la prochaine synchro.', confirm: 'Supprimer', danger: true }))) {
       deleteSession(session.id)
       ui.pop()
@@ -143,6 +191,11 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
             <div className="v">{fmtTonnage(sessionTonnage(session, custom))}</div>
           </div>
         </div>
+        {!session.note?.trim() && canWriteDebrief && (
+          <button className="btn soft small" onClick={editDebrief}>
+            <Icon name="note" size={16} /> Écrire le compte rendu
+          </button>
+        )}
         {canLink && (
           <button className="callout small row-between" style={{ gap: 10, textAlign: 'left', width: '100%' }} onClick={linkToDay}>
             <span>
@@ -153,7 +206,26 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
             <span className="link-btn">{linkedPlan ? 'Changer' : 'Relier'}</span>
           </button>
         )}
-        {session.note && <div className="callout">{session.note}</div>}
+        {session.note?.trim() && (
+          <div className="stack" style={{ gap: 4 }}>
+            <button className="callout" style={{ textAlign: 'left', width: '100%', whiteSpace: 'pre-line' }} onClick={editDebrief}>
+              {session.note.trim()}
+              <Icon name="pencil" size={13} style={{ verticalAlign: -2, marginLeft: 6, color: 'var(--text-3)' }} />
+            </button>
+            {mirror && <div className="tiny faint">Agent de nuit : {status(mirror)}</div>}
+          </div>
+        )}
+        {dictated.map((n) => (
+          <button key={n.id} className="note-row" onClick={() => ui.push(<NoteEditor noteId={n.id} />)}>
+            <span className="food-thumb center">
+              <Icon name="note" size={16} />
+            </span>
+            <span className="grow" style={{ minWidth: 0 }}>
+              <span className="small bold">Compte rendu dicté · {status(n)}</span>
+              <span className="tiny faint ellipsis">{n.text}</span>
+            </span>
+          </button>
+        ))}
         {session.exercises.map((ex) => {
           const exo = findExercise(ex.exerciseId, custom)
           const vol = exerciseVolume(ex, exo.kind)
@@ -180,12 +252,30 @@ export function SessionDetail({ sessionId }: { sessionId: string }) {
                     {setLabel(st, exo.kind)}
                   </span>
                 ))}
+                {!session.imported && !ex.note && (
+                  <span role="button" tabIndex={0} className="chip small faint" style={{ color: 'var(--text-3)' }} aria-label={`Note · ${exo.name}`} {...noteTap(ex.uid, exo.name, ex.note)}>
+                    <Icon name="pencil" size={12} /> Note
+                  </span>
+                )}
               </div>
-              {ex.note && (
-                <div className="small muted" style={{ marginTop: 8, fontStyle: 'italic' }}>
-                  {ex.note}
-                </div>
-              )}
+              {ex.note &&
+                (session.imported ? (
+                  <div className="small muted" style={{ marginTop: 8, fontStyle: 'italic' }}>
+                    {ex.note}
+                  </div>
+                ) : (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className="small muted"
+                    style={{ display: 'block', marginTop: 8, fontStyle: 'italic' }}
+                    aria-label={`Note · ${exo.name} : ${ex.note}`}
+                    {...noteTap(ex.uid, exo.name, ex.note)}
+                  >
+                    {ex.note}
+                    <Icon name="pencil" size={12} style={{ verticalAlign: -1, marginLeft: 6, color: 'var(--text-3)' }} />
+                  </span>
+                ))}
             </button>
           )
         })}

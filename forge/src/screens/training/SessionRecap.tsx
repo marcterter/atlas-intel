@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Sheet } from '../../components/ui.tsx'
 import { Icon } from '../../components/Icon.tsx'
 import { SessionDetail } from './SessionDetail.tsx'
@@ -18,13 +18,22 @@ import { fmt, fmtDuration, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format
 import { isConfigured } from '../../lib/sync.ts'
 import { countForLabel } from '../../lib/makeup.ts'
 import type { CountFor } from '../../lib/types.ts'
-import { NoteEditor } from '../today/AgentNotes.tsx'
+import { addDays, todayISO } from '../../lib/date.ts'
+import { commitDebrief } from './debrief.ts'
 
 export function SessionRecap({ sessionId }: { sessionId: string }) {
   const sessions = useStore((s) => s.sessions)
   const custom = useStore((s) => s.customExercises)
   const syncOn = useStore((s) => isConfigured(s))
+  const updateSession = useStore((s) => s.updateSession)
+  // Réponse de l'agent de nuit déjà tranchée sur la copie du compte rendu : plus rien ne lui repart.
+  const mirrorVu = useStore((s) => {
+    const m = (s.agentNotes ?? []).find((n) => n.fromSessionNote && n.sessionId === sessionId)
+    return m ? s.agentNotesVu?.[m.id] : undefined
+  })
   const session = sessions.find((s) => s.id === sessionId)
+  // Fermer, la croix, ou un changement d'onglet : le compte rendu part à l'agent de nuit.
+  useEffect(() => () => commitDebrief(sessionId), [sessionId])
 
   const data = useMemo(() => {
     if (!session) return null
@@ -65,7 +74,13 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
       closeIcon="x"
       footer={
         <>
-          <button className="btn soft grow" onClick={() => ui.push(<SessionDetail sessionId={session.id} />)}>
+          <button
+            className="btn soft grow"
+            onClick={() => {
+              commitDebrief(session.id)
+              ui.push(<SessionDetail sessionId={session.id} />)
+            }}
+          >
             Détail
           </button>
           <button className="btn grow" onClick={() => ui.pop()}>
@@ -89,9 +104,37 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
           ))}
         </h1>
         <div className="muted">{parts.join(' · ')}.</div>
-        <button className="btn soft block" onClick={() => ui.push(<NoteEditor kind="seance" date={session.date} sessionId={session.id} />)}>
-          <Icon name="zap" size={18} /> Dicter un compte rendu de séance
-        </button>
+        {!session.imported && (
+          <div className="stack" style={{ gap: 6 }}>
+            <label className="small bold" htmlFor="recap-debrief">
+              Ton compte rendu de séance
+            </label>
+            <textarea
+              id="recap-debrief"
+              className="input note-dictate"
+              rows={4}
+              value={session.note ?? ''}
+              onChange={(e) => {
+                const note = e.target.value
+                updateSession(session.id, (s) => ({ ...s, note }))
+              }}
+              onBlur={() => commitDebrief(session.id)}
+              placeholder="Sensations, douleurs, machine prise, RIR réel…"
+            />
+            <div className="tiny faint">
+              Écris ou touche le micro du clavier pour dicter.{' '}
+              {!syncOn
+                ? 'Relie Google Sheets (Profil) pour que tes agents le lisent.'
+                : mirrorVu === 'applique'
+                  ? 'Déjà rangé par l’agent de nuit : tes changements vont directement au bilan du lundi.'
+                  : mirrorVu === 'ignore'
+                    ? 'Réponse de l’agent de nuit ignorée : tes changements vont directement au bilan du lundi.'
+                    : session.date < addDays(todayISO(), -6)
+                      ? 'Le bilan du lundi le lit.'
+                      : 'Cette nuit, l’agent le range par exercice pour ton coach ; le bilan du lundi le lit aussi.'}
+            </div>
+          </div>
+        )}
 
         <div className="card">
           <div className="row-between">

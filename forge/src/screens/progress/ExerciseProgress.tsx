@@ -5,7 +5,8 @@ import { findExercise, MUSCLE_LABEL } from '../../data/exercises.ts'
 import { useStore } from '../../store/store.ts'
 import { exerciseHistory, setLabel } from '../../lib/training.ts'
 import { fmt, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format.ts'
-import { formatShort, fromISO, relativeDay } from '../../lib/date.ts'
+import { formatShort, fromISO } from '../../lib/date.ts'
+import { Icon } from '../../components/Icon.tsx'
 
 type Metric = 'charge' | 'volume' | 'e1rm' | 'reps' | 'duree'
 
@@ -32,7 +33,6 @@ export function ExerciseProgress({ exerciseId }: { exerciseId: string }) {
   const record = withSets.length ? Math.max(...withSets.map((h) => value(metric, h))) : 0
   const first = withSets[0] ? value(metric, withSets[0]) : 0
   const last = withSets.length ? value(metric, withSets[withSets.length - 1]) : 0
-  const notes = history.filter((h) => h.note?.trim()).reverse()
 
   const fmtVal = (n: number) => (metric === 'volume' ? fmtTonnage(n) : `${fmtKg(Math.round(n * 10) / 10)} ${unit}`)
 
@@ -83,32 +83,25 @@ export function ExerciseProgress({ exerciseId }: { exerciseId: string }) {
           />
         </div>
 
-        {notes.length > 0 && (
-          <>
-            <div className="section-label">Notes</div>
-            <div className="card stack">
-              {notes.slice(0, 8).map((h) => (
-                <div key={h.sessionId}>
-                  <div className="tiny faint">{relativeDay(h.date)}</div>
-                  <div className="small" style={{ fontStyle: 'italic' }}>
-                    {h.note}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-
-        {withSets.length > 0 && (
+        {history.length > 0 && (
           <>
             <div className="section-label">Historique</div>
             <div className="card flush list">
-              {[...withSets].reverse().slice(0, 30).map((h) => (
-                <div className="list-item" key={h.sessionId} style={{ alignItems: 'flex-start' }}>
-                  <div style={{ width: 70 }} className="small faint">
+              {/* Chaque note sous les séries qu'elle commente (aussi une note sans série : « machine prise »). */}
+              {[...history].reverse().slice(0, 30).map((h, i) => (
+                <div className="list-item" key={`${h.sessionId}-${i}`} style={{ alignItems: 'flex-start' }}>
+                  <div style={{ width: 70, flex: 'none' }} className="small faint">
                     {formatShort(h.date)}
                   </div>
-                  <div className="grow small num">{h.sets.map((s) => setLabel(s, exo.kind)).join(' · ')}</div>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    {h.sets.length ? <div className="small num">{h.sets.map((s) => setLabel(s, exo.kind)).join(' · ')}</div> : <div className="small faint">Pas de série</div>}
+                    {h.note?.trim() && (
+                      <div className="small muted" style={{ marginTop: 4, fontStyle: 'italic' }}>
+                        <Icon name="note" size={14} style={{ verticalAlign: -2, marginRight: 4 }} />
+                        {h.note.trim()}
+                      </div>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

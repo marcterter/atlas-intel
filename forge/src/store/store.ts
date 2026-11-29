@@ -38,7 +38,7 @@ import { weekTrend } from '../lib/review.ts'
 import { freezeMakeUps } from '../lib/makeup.ts'
 import { clearData, loadData, requestPersistence, saveData } from './persist.ts'
 import type { ImportPlan } from '../lib/coach.ts'
-import { applySessionNotes, dayPatch, noteKey, sessionForNote, type AgentNotePick } from '../lib/agentNotes.ts'
+import { applySessionNotes, dayPatch, debriefMirrorOp, noteKey, resultDay, sessionForNote, sessionPart, type AgentNotePick } from '../lib/agentNotes.ts'
 
 export function defaultData(): AppData {
   return {
@@ -190,6 +190,11 @@ export interface Actions {
   addAgentNote: (n: Omit<AgentNote, 'id' | 'createdAt' | 'sent'>) => string
   updateAgentNote: (id: string, patch: Partial<Omit<AgentNote, 'id' | 'createdAt' | 'sent'>>) => void
   deleteAgentNote: (id: string) => void
+  /**
+   * Recopie le compte rendu écrit sur la séance (Session.note) pour l'agent de nuit : ajoute, met à jour ou
+   * retire sa note `fromSessionNote`. Renvoie true si quelque chose a changé (à l'appelant de synchroniser).
+   */
+  mirrorSessionDebrief: (sessionId: string) => boolean
   markAgentNoteSent: (id: string, key: string) => void
   clearAgentNotesDel: (ids: string[]) => void
   /** Notes tranchées depuis plus de 5 semaines : retirées (et du sheet). Renvoie leurs photos à effacer. */
@@ -532,6 +537,16 @@ export const useStore = create<State>()((set, get) => ({
         agentNotesDel: n.sent ? [...(s.agentNotesDel ?? []), id] : s.agentNotesDel,
       }
     }),
+  mirrorSessionDebrief: (sessionId) => {
+    const s = get()
+    const session = s.sessions.find((x) => x.id === sessionId)
+    if (!session) return false
+    const m = debriefMirrorOp(session, s.agentNotes ?? [], s.agentNotesVu ?? {}, todayISO())
+    if (m.op === 'add') get().addAgentNote({ date: session.date, kind: 'seance', sessionId, text: m.text, fromSessionNote: true })
+    else if (m.op === 'update') get().updateAgentNote(m.id, { text: m.text })
+    else if (m.op === 'delete') get().deleteAgentNote(m.id)
+    return m.op !== 'none'
+  },
   markAgentNoteSent: (id, key) => set((s) => ({ agentNotes: (s.agentNotes ?? []).map((n) => (n.id === id ? { ...n, sent: key } : n)) })),
   clearAgentNotesDel: (ids) => set((s) => ({ agentNotesDel: (s.agentNotesDel ?? []).filter((x) => !ids.includes(x)) })),
   pruneAgentNotes: (today) => {
@@ -570,9 +585,12 @@ export const useStore = create<State>()((set, get) => ({
       })
       foods = ids.length
       if (ids.length) undos.push(() => ids.forEach((x) => get().deleteEntry(x)))
-      if (r.day && pick.day !== false) {
+      // Séance du compte rendu (que la case « séance » soit cochée ou non) : sans séance ce jour-là, ses notes vont dans le ressenti.
+      const found = r.session && note ? sessionForNote(note, get().sessions) : null
+      const day = resultDay(r, !!found)
+      if (day && pick.day !== false) {
         const prev = get().daylogs[date]
-        const { patch } = dayPatch(r.day, prev)
+        const { patch } = dayPatch(day, prev)
         if (Object.keys(patch).length) {
           get().setDayLog(date, patch)
           undos.push(() =>
@@ -585,10 +603,10 @@ export const useStore = create<State>()((set, get) => ({
           )
         }
       }
-      const target = r.session && pick.session !== false && note ? sessionForNote(note, get().sessions) : null
-      if (target && r.session) {
-        const session = r.session
-        get().updateSession(target.id, (x) => applySessionNotes(x, session, get().customExercises))
+      const part = note ? sessionPart(r, note) : r.session
+      const target = part && pick.session !== false ? found : null
+      if (target && part) {
+        get().updateSession(target.id, (x) => applySessionNotes(x, part, get().customExercises))
         undos.push(() => get().updateSession(target.id, () => target))
       }
       if (r.cardio && pick.cardio !== false) {

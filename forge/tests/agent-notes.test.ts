@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applySessionNotes, appendNote, dayPatch, matchSessionExercise, noteKey, notesToSend, parseNoteResult, sessionForNote } from '../src/lib/agentNotes.ts'
+import { applySessionNotes, appendNote, dayPatch, debriefMirrorOp, matchSessionExercise, noteKey, notesForSession, noteStatus, notesToSend, parseNoteResult, resultDay, sessionForNote, sessionPart } from '../src/lib/agentNotes.ts'
 import { recentNotes } from '../src/lib/agent.ts'
 import { defaultData, useStore } from '../src/store/store.ts'
+import { todayISO } from '../src/lib/date.ts'
 import type { AgentNote, DayLog, Exercise, Session } from '../src/lib/types.ts'
 
 const at = (d: string, h = 18) => new Date(`${d}T${String(h).padStart(2, '0')}:00:00`).getTime()
@@ -91,6 +92,9 @@ test('note à envoyer : jamais envoyée ou modifiée depuis ; séance choisie si
   assert.equal(sessionForNote({ date: '2026-11-30' }, sessions)?.id, 'b')
   assert.equal(sessionForNote({ date: '2026-11-30', sessionId: 'a' }, sessions)?.id, 'a')
   assert.equal(sessionForNote({ date: '2026-11-28' }, sessions), null)
+  // Séance d'un autre jour (jour changé dans l'éditeur) : on reprend celle du jour de la note.
+  assert.equal(sessionForNote({ date: '2026-11-30', sessionId: 'c' }, sessions)?.id, 'b')
+  assert.equal(sessionForNote({ date: '2026-11-28', sessionId: 'c' }, sessions), null)
 })
 
 test('appliquer une réponse : aliments cochés, ressenti, notes de séance, cardio ; « Annuler » remet tout', () => {
@@ -179,4 +183,148 @@ test('agent du lundi : il lit aussi les comptes rendus et les légendes des phot
       ['Repas en photo (dîner)', 'Buffet asiatique'],
     ],
   )
+})
+
+test('compte rendu écrit sur la séance : une seule copie pour l’agent de nuit, ajoutée, mise à jour ou retirée', () => {
+  const today = '2026-11-30'
+  const s = { ...session('s1', today), note: 'Épaule qui tire au smith' }
+  const mirror: AgentNote = { id: 'm', date: today, kind: 'seance', sessionId: 's1', text: 'Épaule qui tire au smith', createdAt: 1, fromSessionNote: true }
+  const dictated: AgentNote = { id: 'd', date: today, kind: 'seance', sessionId: 's1', text: 'Autre chose', createdAt: 2 }
+  assert.deepEqual(debriefMirrorOp(s, [dictated], {}, today), { op: 'add', text: 'Épaule qui tire au smith' }, 'pas de copie : on l’ajoute (une note dictée ne compte pas)')
+  assert.deepEqual(debriefMirrorOp({ ...s, note: 'Épaule qui tire au smith, RIR 1' }, [mirror], {}, today), { op: 'update', id: 'm', text: 'Épaule qui tire au smith, RIR 1' })
+  assert.deepEqual(debriefMirrorOp({ ...s, note: '  Épaule qui tire\n au smith ' }, [mirror], {}, today), { op: 'none' }, 'même texte, aux espaces près')
+  assert.deepEqual(debriefMirrorOp({ ...s, note: '   ' }, [mirror], {}, today), { op: 'delete', id: 'm' }, 'vidé : la copie s’en va')
+  assert.deepEqual(debriefMirrorOp({ ...s, note: undefined }, [], {}, today), { op: 'none' })
+  assert.deepEqual(debriefMirrorOp({ ...s, note: 'Changé' }, [mirror], { m: 'applique' }, today), { op: 'none' }, 'réponse appliquée : plus rien ne repart')
+  assert.deepEqual(debriefMirrorOp({ ...s, note: '' }, [mirror], { m: 'ignore' }, today), { op: 'none' })
+  assert.deepEqual(debriefMirrorOp({ ...s, imported: true }, [], {}, today), { op: 'none' }, 'séance importée')
+  assert.deepEqual(debriefMirrorOp({ ...s, date: '2026-11-23' }, [], {}, today), { op: 'none' }, 'plus de 6 jours : hors de portée de l’agent')
+  assert.equal(debriefMirrorOp({ ...s, date: '2026-11-24' }, [], {}, today).op, 'add', '6 jours : encore dans sa fenêtre')
+})
+
+test('comptes rendus d’une séance et où ils en sont', () => {
+  const sessions = [session('a', '2026-11-30', 9), session('b', '2026-11-30', 18), session('c', '2026-11-29')]
+  const notes: AgentNote[] = [
+    { id: 'n2', date: '2026-11-30', kind: 'seance', sessionId: 'a', text: 'Deuxième', createdAt: 5 },
+    { id: 'n1', date: '2026-11-30', kind: 'seance', sessionId: 'a', text: 'Première', createdAt: 2 },
+    { id: 'n3', date: '2026-11-30', kind: 'seance', text: 'Sans séance choisie', createdAt: 3 },
+    { id: 'n4', date: '2026-11-30', kind: 'journee', text: 'Ma journée', createdAt: 4 },
+    { id: 'n5', date: '2026-11-30', kind: 'seance', sessionId: 'c', text: 'Séance d’un autre jour', createdAt: 6 },
+  ]
+  assert.deepEqual(notesForSession(notes, sessions[0], sessions).map((n) => n.id), ['n1', 'n2'])
+  assert.deepEqual(notesForSession(notes, sessions[1], sessions).map((n) => n.id), ['n3', 'n5'], 'sans séance (ou une d’un autre jour) : la dernière du jour')
+  assert.deepEqual(notesForSession(notes, sessions[2], sessions), [])
+
+  const n: AgentNote = { id: 'x', date: '2026-11-30', kind: 'seance', text: 'Épaule', createdAt: 1 }
+  const r = parseNoteResult('x', '', { resume: 'Lu.' })!
+  assert.equal(noteStatus(n, {}, {}), 'tel')
+  assert.equal(noteStatus({ ...n, sent: noteKey(n) }, {}, {}), 'envoye')
+  assert.equal(noteStatus({ ...n, sent: noteKey({ ...n, text: 'Avant' }) }, {}, {}), 'tel', 'modifiée depuis l’envoi')
+  assert.equal(noteStatus(n, { x: r }, {}), 'reponse')
+  assert.equal(noteStatus(n, { x: r }, { x: 'applique' }), 'applique')
+  assert.equal(noteStatus(n, { x: r }, { x: 'ignore' }), 'ignore')
+})
+
+test('réponse : notes de séance dans le ressenti s’il n’y a pas de séance ; copie du compte rendu : seulement les exercices', () => {
+  const r = parseNoteResult('x', '', { jour: { note: 'Crevé' }, seance: { note: 'Épaule qui tire', exercices: [{ nom: 'Développé couché', note: 'Douleur à 55 kg' }] } })!
+  assert.deepEqual(resultDay(r, true), { note: 'Crevé' }, 'avec une séance : le ressenti tel quel')
+  assert.deepEqual(resultDay(r, false), { note: 'Crevé · Épaule qui tire · Développé couché : Douleur à 55 kg' })
+  const long = parseNoteResult('x', '', { seance: { note: 'a'.repeat(400), exercices: [{ nom: 'Curl', note: 'b'.repeat(200) }, { nom: 'Dips', note: 'c'.repeat(200) }] } })!
+  assert.equal(resultDay(long, false)?.note?.length, 600)
+  const dayOnly = parseNoteResult('x', '', { jour: { energie: 4 } })!
+  assert.equal(resultDay(dayOnly, false), dayOnly.day, 'pas de notes de séance : rien à ranger')
+
+  assert.equal(sessionPart(r, {}), r.session)
+  assert.deepEqual(sessionPart(r, { fromSessionNote: true }), { exercises: [{ name: 'Développé couché', note: 'Douleur à 55 kg' }] })
+  assert.equal(sessionPart(parseNoteResult('x', '', { seance: { note: 'Juste le ressenti' } })!, { fromSessionNote: true }), undefined)
+  assert.equal(sessionPart(dayOnly, {}), undefined)
+})
+
+test('store : le compte rendu de la séance part une fois à l’agent de nuit ; appliqué, seules les notes par exercice s’ajoutent', () => {
+  const today = todayISO()
+  const s1 = { ...session('s1', today), note: 'Épaule qui tire au smith, curl ok' }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [s1] })
+  assert.equal(useStore.getState().mirrorSessionDebrief('s1'), true)
+  assert.equal(useStore.getState().mirrorSessionDebrief('s1'), false, 'déjà recopié')
+  assert.equal(useStore.getState().mirrorSessionDebrief('inconnue'), false)
+  let st = useStore.getState()
+  assert.equal(st.agentNotes!.length, 1)
+  const m = st.agentNotes![0]
+  assert.deepEqual([m.kind, m.date, m.sessionId, m.text, m.fromSessionNote], ['seance', today, 's1', 'Épaule qui tire au smith, curl ok', true])
+
+  // Modifié avant l'envoi : la copie suit ; la réponse arrive pour cette version.
+  useStore.getState().updateSession('s1', (x) => ({ ...x, note: 'Épaule qui tire au smith' }))
+  assert.equal(useStore.getState().mirrorSessionDebrief('s1'), true)
+  assert.equal(useStore.getState().agentNotes!.length, 1)
+  assert.equal(useStore.getState().agentNotes![0].text, 'Épaule qui tire au smith')
+  const mid = useStore.getState().agentNotes![0].id
+  useStore.getState().markAgentNoteSent(mid, noteKey(useStore.getState().agentNotes![0]))
+  const result = parseNoteResult(mid, '2026-12-01T03:00:00Z', {
+    resume: 'Épaule notée.',
+    seance: { note: 'Séance correcte malgré une épaule qui tire.', exercices: [{ nom: 'Développé couché smith', note: 'Épaule qui tire' }] },
+  })!
+  useStore.getState().setAgentResults([result])
+  const { undo } = useStore.getState().decideAgentNote(mid, 'applique')
+  st = useStore.getState()
+  assert.equal(st.sessions[0].exercises[0].note, 'Épaule qui tire', 'la note par exercice s’ajoute')
+  assert.equal(st.sessions[0].note, 'Épaule qui tire au smith', 'le compte rendu reste le sien, sans la reformulation de l’agent')
+
+  // Tranchée : les changements suivants restent dans la séance (lue par le bilan du lundi).
+  useStore.getState().updateSession('s1', (x) => ({ ...x, note: 'Épaule qui tire au smith, RIR 1' }))
+  assert.equal(useStore.getState().mirrorSessionDebrief('s1'), false)
+  assert.equal(useStore.getState().agentNotes![0].text, 'Épaule qui tire au smith')
+  undo()
+  assert.equal(useStore.getState().sessions[0].exercises[0].note, undefined)
+
+  // Vidé avant toute réponse : la copie s'en va (et du sheet si elle était partie).
+  const s2 = { ...session('s2', today), note: 'Rien de spécial' }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [s2] })
+  useStore.getState().mirrorSessionDebrief('s2')
+  const id2 = useStore.getState().agentNotes![0].id
+  useStore.getState().markAgentNoteSent(id2, noteKey(useStore.getState().agentNotes![0]))
+  useStore.getState().updateSession('s2', (x) => ({ ...x, note: '' }))
+  assert.equal(useStore.getState().mirrorSessionDebrief('s2'), true)
+  assert.deepEqual(useStore.getState().agentNotes, [])
+  assert.deepEqual(useStore.getState().agentNotesDel, [id2])
+})
+
+test('store : compte rendu de la journée un jour sans séance, réponse avec notes de séance : elles vont dans la note du jour ; Annuler remet la note d’avant', () => {
+  const day = '2026-11-30'
+  const prev: DayLog = { date: day, sleepH: 7, sleepQ: null, energy: null, motivation: null, satiety: null, digestion: null, waterL: null, note: 'Resto le soir', at: 1 }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [session('autre', '2026-11-29')], daylogs: { [day]: prev } })
+  const id = useStore.getState().addAgentNote({ date: day, kind: 'journee', text: 'Salle de l’hôtel, épaule qui tire au développé' })
+  useStore.getState().markAgentNoteSent(id, noteKey(useStore.getState().agentNotes![0]))
+  const r = parseNoteResult(id, '2026-12-01T03:00:00Z', { jour: { energie: 6 }, seance: { note: 'Épaule qui tire', exercices: [{ nom: 'Développé couché', note: 'Douleur à 55 kg' }] } })!
+  useStore.getState().setAgentResults([r])
+  const { undo } = useStore.getState().decideAgentNote(id, 'applique')
+  let s = useStore.getState()
+  assert.equal(s.daylogs[day].note, 'Resto le soir · Épaule qui tire · Développé couché : Douleur à 55 kg')
+  assert.equal(s.daylogs[day].energy, 6)
+  assert.equal(s.sessions[0].note, 'Bonne séance', 'la séance d’un autre jour ne bouge pas')
+  undo()
+  s = useStore.getState()
+  assert.deepEqual(s.daylogs[day], prev)
+  assert.equal(s.agentNotesVu![id], undefined)
+
+  // Pas encore de ressenti ce jour-là : Annuler le retire.
+  useStore.setState({ daylogs: {} })
+  const again = useStore.getState().decideAgentNote(id, 'applique')
+  assert.equal(useStore.getState().daylogs[day].note, 'Épaule qui tire · Développé couché : Douleur à 55 kg')
+  again.undo()
+  assert.equal(useStore.getState().daylogs[day], undefined)
+})
+
+test('store : jour avec séance, case « séance » décochée : la note du jour ne bouge pas', () => {
+  const day = '2026-11-30'
+  const prev: DayLog = { date: day, sleepH: 7, sleepQ: null, energy: null, motivation: null, satiety: null, digestion: null, waterL: null, note: 'Resto le soir', at: 1 }
+  useStore.setState({ ...defaultData(), customExercises: custom, sessions: [session('s1', day)], daylogs: { [day]: prev } })
+  const id = useStore.getState().addAgentNote({ date: day, kind: 'journee', text: 'Épaule qui tire au développé' })
+  useStore.getState().markAgentNoteSent(id, noteKey(useStore.getState().agentNotes![0]))
+  useStore.getState().setAgentResults([parseNoteResult(id, '', { seance: { note: 'Épaule qui tire', exercices: [{ nom: 'Développé couché smith', note: 'Douleur à 55 kg' }] } })!])
+  useStore.getState().decideAgentNote(id, 'applique', { session: false })
+  const s = useStore.getState()
+  assert.equal(s.daylogs[day].note, 'Resto le soir')
+  assert.equal(s.sessions[0].note, 'Bonne séance')
+  assert.equal(s.sessions[0].exercises[0].note, undefined)
+  assert.equal(s.agentNotesVu![id], 'applique')
 })

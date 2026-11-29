@@ -14,8 +14,11 @@ import { isConfigured, syncNow } from "../../lib/sync.ts";
 import {
   dayPatch,
   NOTE_KIND_LABEL,
+  resultDay,
   sessionForNote,
+  sessionPart,
 } from "../../lib/agentNotes.ts";
+import { commitDebrief } from "../training/debrief.ts";
 import type {
   AgentNote,
   AgentNoteKind,
@@ -54,6 +57,7 @@ export function NoteEditor({
     noteId ? (s.agentNotes ?? []).find((n) => n.id === noteId) : undefined,
   );
   const sessions = useStore((s) => s.sessions);
+  const updateSession = useStore((s) => s.updateSession);
   const add = useStore((s) => s.addAgentNote);
   const update = useStore((s) => s.updateAgentNote);
   const del = useStore((s) => s.deleteAgentNote);
@@ -69,7 +73,11 @@ export function NoteEditor({
           kind: existing.kind,
           meal: existing.meal,
           sessionId: existing.sessionId,
-          text: existing.text,
+          // Copie du compte rendu de la séance : la séance fait foi.
+          text: existing.fromSessionNote
+            ? (sessions.find((s) => s.id === existing.sessionId)?.note ??
+              existing.text)
+            : existing.text,
           photo: existing.photo,
         }
       : {
@@ -92,8 +100,18 @@ export function NoteEditor({
   );
   const target =
     draft.kind === "seance" ? sessionForNote(draft, sessions) : null;
-  const canSave = !!draft.text.trim() || !!draft.photo;
+  // Copie du compte rendu écrit sur la séance : on modifie la séance elle-même (elle fait foi).
+  const mirrorOf = existing?.fromSessionNote
+    ? sessions.find((s) => s.id === existing.sessionId)
+    : undefined;
+  // Ouvert depuis une séance : ni jour ni type à choisir.
+  const sessionMode =
+    !!target && (!!sessionId || existing?.kind === "seance");
+  const canSave = !!draft.text.trim() || !!draft.photo || !!mirrorOf;
   const dates = [today, addDays(today, -1), addDays(today, -2)];
+  // Le jour d'ouverture reste proposé, pour revenir dessus après avoir changé de jour.
+  const opened = existing?.date ?? date ?? today;
+  if (!dates.includes(opened)) dates.push(opened);
   if (!dates.includes(draft.date)) dates.push(draft.date);
 
   const pickPhoto = async (f: File) => {
@@ -113,6 +131,19 @@ export function NoteEditor({
   };
 
   const save = () => {
+    if (mirrorOf) {
+      const text = draft.text.trim();
+      updateSession(mirrorOf.id, (s) => ({ ...s, note: text }));
+      commitDebrief(mirrorOf.id);
+      ui.pop();
+      ui.toast(
+        configured
+          ? "Compte rendu de la séance enregistré · l’agent de nuit s’en occupe"
+          : "Compte rendu de la séance enregistré",
+        "ok",
+      );
+      return;
+    }
     const n = {
       ...draft,
       text: draft.text.trim(),
@@ -141,7 +172,7 @@ export function NoteEditor({
       closeIcon="x"
       footer={
         <>
-          {existing && (
+          {existing && !mirrorOf && (
             <button
               className="btn danger"
               aria-label="Supprimer"
@@ -173,17 +204,26 @@ export function NoteEditor({
       }
     >
       <div className="stack">
-        <div className="chips">
-          {dates.map((d) => (
-            <button
-              key={d}
-              className={`chip ${draft.date === d ? "active" : ""}`}
-              onClick={() => setDraft({ ...draft, date: d })}
-            >
-              {cap(relativeDay(d))}
-            </button>
-          ))}
-        </div>
+        {sessionMode && target ? (
+          <div className="small bold">
+            Séance {target.name} · {relativeDay(target.date).toLowerCase()}
+          </div>
+        ) : (
+          <div className="chips">
+            {dates.map((d) => (
+              <button
+                key={d}
+                className={`chip ${draft.date === d ? "active" : ""}`}
+                onClick={() =>
+                  d !== draft.date &&
+                  setDraft({ ...draft, date: d, sessionId: undefined })
+                }
+              >
+                {cap(relativeDay(d))}
+              </button>
+            ))}
+          </div>
+        )}
 
         {draft.kind === "repas" ? (
           <>
@@ -236,7 +276,7 @@ export function NoteEditor({
               </button>
             )}
           </>
-        ) : (
+        ) : sessionMode ? null : (
           <div className="chips">
             <button
               className={`chip ${draft.kind === "journee" ? "active" : ""}`}
@@ -259,8 +299,8 @@ export function NoteEditor({
         )}
         {draft.kind === "seance" && !target && (
           <div className="faint small">
-            Pas de séance notée ce jour-là : l’agent rangera tes remarques dans
-            le ressenti du jour.
+            Pas de séance notée ce jour-là : tes remarques iront dans le
+            ressenti du jour.
           </div>
         )}
 
@@ -270,6 +310,7 @@ export function NoteEditor({
           onChange={(e) => setDraft({ ...draft, text: e.target.value })}
           placeholder={PLACEHOLDER[draft.kind]}
           rows={draft.kind === "repas" ? 3 : 7}
+          autoFocus={!existing && draft.kind !== "repas"}
         />
         <div className="faint small">
           <Icon
@@ -277,14 +318,8 @@ export function NoteEditor({
             size={14}
             style={{ verticalAlign: -2, marginRight: 4 }}
           />
-          Pour dicter : touche le micro du clavier de l’iPhone et parle
-          normalement. L’agent l’analyse cette nuit
-          {draft.kind === "repas"
-            ? " (aliments, quantités, kcal et macros)"
-            : draft.kind === "seance"
-              ? " (notes par exercice pour toi et ton coach)"
-              : " (ressenti, aliments oubliés, cardio)"}{" "}
-          ; sa réponse arrive sur Aujourd’hui, à appliquer d’un geste.
+          Dicte avec le micro du clavier · réponse demain sur Aujourd’hui
+          {draft.kind === "seance" ? " · notes par exercice" : ""}
         </div>
         {configured && version > 0 && version < 13 && (
           <div className="callout small">
@@ -423,8 +458,12 @@ function ResultBlock({
   const [day, setDay] = useState(true);
   const [session, setSession] = useState(true);
   const [cardio, setCardio] = useState(true);
-  const dayLabels = dayPatch(result.day, daylog).labels;
-  const target = result.session ? sessionForNote(note, sessions) : null;
+  // Sans séance ce jour-là, les notes de séance vont dans le ressenti. Pour la copie du compte rendu
+  // écrit sur la séance, seulement les notes par exercice (le reste est déjà dans la séance).
+  const found = result.session ? sessionForNote(note, sessions) : null;
+  const part = sessionPart(result, note);
+  const dayLabels = dayPatch(resultDay(result, !!found), daylog).labels;
+  const target = part ? found : null;
   const picked = result.foods.filter((_, i) => foods[i]);
   const total = picked.reduce(
     (t, f) => ({
@@ -435,11 +474,8 @@ function ResultBlock({
     }),
     { kcal: 0, p: 0, g: 0, l: 0 },
   );
-  const sessionText = result.session
-    ? [
-        result.session.note,
-        ...result.session.exercises.map((e) => `${e.name} : ${e.note}`),
-      ]
+  const sessionText = part
+    ? [part.note, ...part.exercises.map((e) => `${e.name} : ${e.note}`)]
         .filter(Boolean)
         .join(" · ")
     : "";

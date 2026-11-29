@@ -1,6 +1,7 @@
 import type { AgentFood, AgentNote, AgentNoteResult, DayLog, Exercise, ISODate, MealId, Session } from './types.ts'
 import { findExercise, normalize } from '../data/exercises.ts'
 import { fmt } from './format.ts'
+import { addDays } from './date.ts'
 
 /**
  * Notes pour l'agent de nuit : une photo de repas ou un compte rendu dicté part dans le sheet ; la nuit,
@@ -194,13 +195,73 @@ export function appendNote(cur: string | undefined, add: string): string {
   return c ? `${c} · ${a}` : a
 }
 
-/** Séance à laquelle rattacher un compte rendu : celle choisie, sinon la dernière du jour. */
+/**
+ * Séance à laquelle rattacher un compte rendu : celle choisie si elle est bien de ce jour-là, sinon la
+ * dernière du jour.
+ */
 export function sessionForNote(note: Pick<AgentNote, 'sessionId' | 'date'>, sessions: Session[]): Session | null {
   if (note.sessionId) {
     const s = sessions.find((x) => x.id === note.sessionId)
-    if (s) return s
+    if (s && s.date === note.date) return s
   }
   return [...sessions].filter((s) => s.date === note.date).sort((a, b) => b.startedAt - a.startedAt)[0] ?? null
+}
+
+/** Comptes rendus (kind 'seance') rattachés à cette séance, du plus ancien au plus récent. */
+export function notesForSession(notes: AgentNote[], session: Session, sessions: Session[]): AgentNote[] {
+  return notes.filter((n) => n.kind === 'seance' && sessionForNote(n, sessions)?.id === session.id).sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export type DebriefMirrorOp = { op: 'add'; text: string } | { op: 'update'; id: string; text: string } | { op: 'delete'; id: string } | { op: 'none' }
+
+const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
+
+/**
+ * Le compte rendu écrit sur la séance (Session.note) recopié pour l'agent de nuit, en une seule note
+ * `fromSessionNote`. Rien pour une séance importée ou hors des 7 jours que l'agent regarde ; plus rien une
+ * fois sa réponse appliquée ou ignorée (la suite reste dans la séance, que le bilan du lundi lit).
+ */
+export function debriefMirrorOp(session: Session, notes: AgentNote[], vu: Record<string, 'applique' | 'ignore'>, today: ISODate): DebriefMirrorOp {
+  if (session.imported || session.date < addDays(today, -6)) return { op: 'none' }
+  const mirror = notes.find((n) => n.fromSessionNote && n.sessionId === session.id)
+  if (mirror && vu[mirror.id]) return { op: 'none' }
+  const text = (session.note ?? '').trim()
+  if (!text) return mirror ? { op: 'delete', id: mirror.id } : { op: 'none' }
+  if (!mirror) return { op: 'add', text }
+  return squash(mirror.text) === squash(text) ? { op: 'none' } : { op: 'update', id: mirror.id, text }
+}
+
+/**
+ * Ce que la réponse ajoute au ressenti du jour. Sans séance notée ce jour-là, les notes de séance de l'agent
+ * y vont aussi (sinon elles seraient perdues).
+ */
+export function resultDay(r: AgentNoteResult, hasSession: boolean): AgentNoteResult['day'] {
+  if (!r.session || hasSession) return r.day
+  const note = [r.day?.note ?? '', r.session.note ?? '', ...r.session.exercises.map((e) => `${e.name} : ${e.note}`)]
+    .reduce((acc, x) => appendNote(acc, x), '')
+    .slice(0, 600)
+  return { ...(r.day ?? {}), note }
+}
+
+/**
+ * Ce que la réponse ajoute à la séance. Pour la copie du compte rendu écrit sur la séance, seulement les
+ * notes par exercice : sa note de séance redirait, avec d'autres mots, un texte déjà dans la séance.
+ */
+export function sessionPart(r: AgentNoteResult, note: Pick<AgentNote, 'fromSessionNote'>): AgentNoteResult['session'] {
+  if (!r.session) return undefined
+  if (note.fromSessionNote) return r.session.exercises.length ? { exercises: r.session.exercises } : undefined
+  return r.session
+}
+
+export type NoteStatus = 'tel' | 'envoye' | 'reponse' | 'applique' | 'ignore'
+
+/** Où en est une note : sur le téléphone, envoyée, réponse arrivée, appliquée ou ignorée. */
+export function noteStatus(n: AgentNote, results: Record<string, AgentNoteResult>, vu: Record<string, 'applique' | 'ignore'>): NoteStatus {
+  if (vu[n.id] === 'applique') return 'applique'
+  if (vu[n.id] === 'ignore') return 'ignore'
+  if (results[n.id]) return 'reponse'
+  if (n.sent === noteKey(n)) return 'envoye'
+  return 'tel'
 }
 
 export const NOTE_KIND_LABEL: Record<AgentNote['kind'], string> = { repas: 'Photo de repas', seance: 'Compte rendu de séance', journee: 'Compte rendu de la journée' }
