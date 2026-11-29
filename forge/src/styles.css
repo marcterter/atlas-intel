@@ -1372,6 +1372,45 @@ textarea.input {
   opacity: 0.7;
 }
 
+/* « fixer un objectif » dans une ligne touchable : son propre bouton, zone agrandie. */
+.macro-row .link-btn {
+  font-size: inherit;
+  padding: 6px 0 6px 12px;
+  margin: -6px 0 -6px -12px;
+  cursor: pointer;
+}
+
+/* Ligne P / G / L / F de la carte Calories (Aujourd'hui) : ~26 px de zone de toucher. */
+.mini-macro {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-macro.tap {
+  cursor: pointer;
+  padding: 5px 0;
+  margin: -5px 0;
+  border-radius: 8px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mini-macro.tap:active {
+  background: var(--surface-3);
+}
+
+.ring-btn {
+  display: grid;
+  flex: none;
+  border-radius: 50%;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease;
+}
+
+.ring-btn:active {
+  transform: scale(0.97);
+}
+
 .ring-wrap {
   position: relative;
   display: grid;
@@ -1793,6 +1832,157 @@ textarea.input {
   align-items: center;
   gap: 10px;
   padding: 14px 16px 10px;
+}
+
+/* Résumé d'un repas (titre, kcal, pastilles) : ouvre le détail de ce repas. */
+.meal-head-btn {
+  display: block;
+  text-align: left;
+  border-radius: 10px;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.meal-head-btn:active {
+  background: var(--surface-2);
+}
+
+/* Détail d'une macro : aliments classés par apport. */
+.macro-detail .seg-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+
+.macro-scope {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.macro-scope button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 6px 1px;
+  border-radius: 11px;
+  color: var(--text-2);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.macro-scope .l {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.macro-scope b {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.macro-scope button.active {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.macro-scope button.active .l {
+  color: var(--text-2);
+}
+
+.macro-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 0 2px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.macro-item {
+  display: block;
+  width: 100%;
+  padding: 7px 14px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+
+.macro-item:first-child {
+  border-top: 0;
+}
+
+.macro-item:active {
+  background: var(--surface-2);
+}
+
+.macro-item .l1 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.macro-item .rank {
+  min-width: 14px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.macro-item .name {
+  flex: 1;
+}
+
+.macro-item .l1 b {
+  white-space: nowrap;
+}
+
+.macro-item .l2 {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding-left: 22px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-3);
+}
+
+.macro-item .l2 > :first-child {
+  flex: 1;
+}
+
+.macro-item .l2 > :last-child {
+  white-space: nowrap;
+}
+
+.macro-bar {
+  display: block;
+  height: 3px;
+  margin: 5px 0 0 22px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.macro-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
 }
 
 .food-row {

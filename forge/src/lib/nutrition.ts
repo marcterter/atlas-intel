@@ -14,14 +14,32 @@ export const GOALS: Record<Goal, { label: string; hint: string; kcalFactor: numb
   prise: { label: 'Prise de masse', hint: 'Prendre du muscle', kcalFactor: 1.1, proteinPerKg: 1.8 },
 }
 
-export const MEALS: { id: MealId; label: string }[] = [
-  { id: 'petit_dej', label: 'Petit-déjeuner' },
-  { id: 'dejeuner', label: 'Déjeuner' },
-  { id: 'collation', label: 'Collation' },
-  { id: 'diner', label: 'Dîner' },
+/** `short` : libellé court des listes serrées (détail d'une macro, choix d'une prise). */
+export const MEALS: { id: MealId; label: string; short: string }[] = [
+  { id: 'petit_dej', label: 'Petit-déjeuner', short: 'Petit-déj' },
+  { id: 'dejeuner', label: 'Déjeuner', short: 'Déjeuner' },
+  { id: 'collation', label: 'Collation', short: 'Collation' },
+  { id: 'diner', label: 'Dîner', short: 'Dîner' },
 ]
 
 export const MEAL_LABEL: Record<MealId, string> = Object.fromEntries(MEALS.map((m) => [m.id, m.label])) as Record<MealId, string>
+
+export type MacroKey = 'kcal' | 'protein' | 'carbs' | 'fat' | 'fiber'
+
+/** Une seule table pour les libellés et couleurs des macros. `atLeast` : objectif minimum (fibres), pas un plafond. */
+export const MACRO_META: Record<MacroKey, { label: string; short: string; letter: string; color: string; unit: 'g' | 'kcal'; atLeast: boolean }> = {
+  kcal: { label: 'Calories', short: 'Kcal', letter: '', color: 'var(--accent)', unit: 'kcal', atLeast: false },
+  protein: { label: 'Protéines', short: 'Prot.', letter: 'P', color: 'var(--protein)', unit: 'g', atLeast: false },
+  carbs: { label: 'Glucides', short: 'Gluc.', letter: 'G', color: 'var(--carbs)', unit: 'g', atLeast: false },
+  fat: { label: 'Lipides', short: 'Lip.', letter: 'L', color: 'var(--fat)', unit: 'g', atLeast: false },
+  fiber: { label: 'Fibres', short: 'Fib.', letter: 'F', color: 'var(--fiber)', unit: 'g', atLeast: true },
+}
+
+/** Les macros en grammes, dans l'ordre d'affichage. */
+export const MACRO_ORDER: Exclude<MacroKey, 'kcal'>[] = ['protein', 'carbs', 'fat', 'fiber']
+
+/** Portion posée sur un aliment ajouté par l'agent de nuit (même libellé que decideAgentNote dans le store). */
+export const AGENT_PORTION = 'estimé par l’agent'
 
 /** Repas par défaut selon l'heure. */
 export function mealForNow(d = new Date()): MealId {

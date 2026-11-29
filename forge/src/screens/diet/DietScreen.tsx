@@ -5,17 +5,18 @@ import { menuDialog } from '../../components/ui.tsx'
 import { editFiberGoal } from './fiber.ts'
 import { DayTypeSwitch, useDayLabel } from './DayType.tsx'
 import { AddFood } from './AddFood.tsx'
-import { FoodDetail } from './FoodDetail.tsx'
 import { MacroBars, MacroDots, MacroSummary } from './components.tsx'
+import { openMacroDetail } from './MacroDetail.tsx'
+import { openEntry, removeEntryWithUndo } from './entryActions.tsx'
 import { RecipeEditor } from './Recipes.tsx'
 import { useStore } from '../../store/store.ts'
 import { dayTargets, getFood, isTrainingDay } from '../../store/selectors.ts'
 import { ui, useUI } from '../../store/ui.ts'
-import { MEALS, dayTotals, editMacro, kcalFromMacros, macrosLookIncomplete, mealForNow, sumNutrients } from '../../lib/nutrition.ts'
+import { MEALS, MEAL_LABEL, dayTotals, editMacro, kcalFromMacros, macrosLookIncomplete, mealForNow, sumNutrients, unexplainedKcal } from '../../lib/nutrition.ts'
 import { addDays, cap, relativeDay, formatLong, todayISO } from '../../lib/date.ts'
 import { fmt } from '../../lib/format.ts'
 import { uid } from '../../lib/id.ts'
-import type { FoodEntry, MealId } from '../../lib/types.ts'
+import type { MealId } from '../../lib/types.ts'
 
 export function openAddFood(date: string, meal?: MealId) {
   ui.push(<AddFood date={date} meal={meal ?? mealForNow()} />)
@@ -46,9 +47,12 @@ export function DietScreen() {
     s.setTargets({ ...s.targets, [key]: next })
     ui.toast(`${targetName} : ${fmt(next.kcal)} kcal · P ${next.protein} · G ${next.carbs} · L ${next.fat}`, 'ok')
   }
-  const dayLabel = useDayLabel(date)
+  const dayLabelShort = useDayLabel(date, true)
   const dayEntries = useMemo(() => entries.filter((e) => e.date === date).sort((a, b) => a.createdAt - b.createdAt), [entries, date])
   const totals = useMemo(() => dayTotals(entries, date), [entries, date])
+  // Kcal que ni les macros ni les fibres (~2 kcal/g sur les étiquettes) n'expliquent : des valeurs incomplètes.
+  const gap = unexplainedKcal(totals)
+  const flagged = dayEntries.filter((e) => macrosLookIncomplete(e.n)).length
   const yesterday = useMemo(() => entries.filter((e) => e.date === addDays(date, -1)), [entries, date])
   const yesterdayCount = yesterday.length
 
@@ -64,25 +68,12 @@ export function DietScreen() {
     ui.undo(`${n} aliment${n > 1 ? 's' : ''} copié${n > 1 ? 's' : ''} depuis la veille${where}`, () => deleteEntries(ids))
   }
 
-  const removeEntry = (e: FoodEntry) => {
-    useStore.getState().deleteEntry(e.id)
-    ui.undo(`Aliment retiré · ${e.name}`, () => restoreEntries([e]))
-  }
-
-  const openEntry = (e: FoodEntry) => {
-    const food = e.foodId ? getFood({ foods, recipes }, e.foodId) : undefined
-    if (food) ui.push(<FoodDetail food={food} date={date} meal={e.meal} entryId={e.id} />)
-    else
-      void menuDialog(e.name, [{ id: 'del', label: 'Retirer', icon: 'trash', danger: true }]).then((c) => {
-        if (c === 'del') useStore.getState().deleteEntry(e.id)
-      })
-  }
-
   const mealMenu = async (meal: MealId) => {
+    const removed = dayEntries.filter((e) => e.meal === meal)
     const c = await menuDialog(MEALS.find((m) => m.id === meal)?.label ?? '', [
       { id: 'copy', label: 'Copier le même repas d’hier', icon: 'copy' },
       { id: 'recipe', label: 'Enregistrer comme recette', icon: 'book' },
-      { id: 'clear', label: 'Vider ce repas', icon: 'trash', danger: true },
+      ...(removed.length ? [{ id: 'clear', label: 'Vider ce repas', icon: 'trash', danger: true }] : []),
     ])
     if (c === 'copy') copyFromYesterday(meal)
     if (c === 'recipe') {
@@ -99,7 +90,12 @@ export function DietScreen() {
       ui.push(<RecipeEditor recipeId={id} />)
       ui.toast('Recette créée : renomme-la si besoin', 'ok')
     }
-    if (c === 'clear') dayEntries.filter((e) => e.meal === meal).forEach((e) => useStore.getState().deleteEntry(e.id))
+    if (c === 'clear' && removed.length) {
+      // Un seul geste, sans confirmation : « Annuler » dans le toast remet tout le repas.
+      deleteEntries(removed.map((e) => e.id))
+      const n = removed.length
+      ui.undo(`${n} aliment${n > 1 ? 's' : ''} retiré${n > 1 ? 's' : ''} · ${MEAL_LABEL[meal]}`, () => restoreEntries(removed))
+    }
   }
 
   return (
@@ -123,14 +119,20 @@ export function DietScreen() {
 
       <div className="stack">
         <div className="card">
-          <MacroSummary n={totals} t={t} fiberGoal={targets.fiber} />
+          <MacroSummary n={totals} t={t} fiberGoal={targets.fiber} macros={false} onKcal={() => openMacroDetail(date, 'kcal')}>
+            <div className="row-between" style={{ gap: 8 }}>
+              <span className="tiny faint">{dayLabelShort}</span>
+              <DayTypeSwitch date={date} />
+            </div>
+          </MacroSummary>
           <div className="hr" />
-          <MacroBars n={totals} t={t} fiberGoal={targets.fiber} onFiber={editFiberGoal} />
-          {totals.kcal - kcalFromMacros(totals) > 60 && (
-            // Les kcal des étiquettes comptent aussi les fibres (~2 kcal/g) et parfois des macros manquantes.
+          <MacroBars n={totals} t={t} fiberGoal={targets.fiber} onRow={(k) => openMacroDetail(date, k)} onFiberGoal={editFiberGoal} />
+          {gap > 60 && (
+            // Les kcal des étiquettes comptent aussi les fibres (~2 kcal/g) : seul l'écart restant signale des macros manquantes.
             <div className="faint tiny" style={{ marginTop: 12 }}>
-              Étiquettes {fmt(totals.kcal)} kcal · tes macros en font {fmt(kcalFromMacros(totals))} (+ fibres ≈ {fmt((totals.fiber ?? 0) * 2)} kcal)
-              {dayEntries.some((e) => macrosLookIncomplete(e.n)) ? ', le reste vient d’aliments aux valeurs incomplètes (⚠)' : ''}. Vise surtout tes macros.
+              {flagged > 0
+                ? `⚠ ${fmt(gap)} kcal ne viennent pas des macros : ${flagged} aliment${flagged > 1 ? 's' : ''} à vérifier (marqué${flagged > 1 ? 's' : ''} ⚠ plus bas).`
+                : `⚠ ${fmt(gap)} kcal ne viennent pas des macros (valeurs d’étiquette incomplètes).`}
             </div>
           )}
           {Math.abs(targetGap) > 30 && (
@@ -150,15 +152,6 @@ export function DietScreen() {
               </div>
             </div>
           )}
-          <div className="row-between" style={{ marginTop: 14, gap: 10 }}>
-            <div style={{ minWidth: 0 }}>
-              <div className="bold small">{dayLabel}</div>
-              <div className="tiny faint">
-                {targets.rest ? `ON ${fmt(targets.base.kcal)} kcal · OFF ${fmt(targets.rest.kcal)} kcal` : 'Mêmes objectifs tous les jours'}
-              </div>
-            </div>
-            <DayTypeSwitch date={date} />
-          </div>
         </div>
 
         {dayEntries.length === 0 && yesterdayCount > 0 && (
@@ -178,17 +171,21 @@ export function DietScreen() {
           return (
             <div className="card flush meal-card" key={m.id}>
               <div className="meal-head">
-                <div className="grow">
-                  <div className="card-title">{m.label}</div>
-                  {items.length > 0 ? (
+                {items.length > 0 ? (
+                  // Tout le résumé du repas ouvre son détail (les pastilles, trop petites, ne se touchent pas une à une).
+                  <button className="grow meal-head-btn" onClick={() => openMacroDetail(date, 'kcal', m.id)} aria-label={`Détail · ${m.label}`}>
+                    <div className="card-title">{m.label}</div>
                     <div className="row small" style={{ gap: 10, marginTop: 2 }}>
                       <b className="num">{fmt(sub.kcal)} kcal</b>
                       <MacroDots n={sub} fiber />
                     </div>
-                  ) : (
+                  </button>
+                ) : (
+                  <div className="grow">
+                    <div className="card-title">{m.label}</div>
                     <div className="faint small">Rien pour l’instant</div>
-                  )}
-                </div>
+                  </div>
+                )}
                 <button className="icon-btn" onClick={() => mealMenu(m.id)} aria-label={`Options ${m.label}`}>
                   <Icon name="more" />
                 </button>
@@ -206,7 +203,7 @@ export function DietScreen() {
                 </button>
               )}
               {items.map((e) => (
-                <SwipeToDelete key={e.id} onDelete={() => removeEntry(e)} label="Retirer" vibrate={hapticsOn}>
+                <SwipeToDelete key={e.id} onDelete={() => removeEntryWithUndo(e)} label="Retirer" vibrate={hapticsOn}>
                 <button className="food-row" onClick={() => openEntry(e)}>
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="ellipsis" style={{ fontWeight: 600 }}>

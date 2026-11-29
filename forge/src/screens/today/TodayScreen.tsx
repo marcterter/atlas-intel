@@ -4,6 +4,7 @@ import { Ring, promptNumber } from '../../components/ui.tsx'
 import { MiniBars } from '../../components/charts.tsx'
 import { MacroSummary } from '../diet/components.tsx'
 import { openAddFood } from '../diet/DietScreen.tsx'
+import { openMacroDetail } from '../diet/MacroDetail.tsx'
 import { ActiveSessionBanner } from '../training/ActiveSession.tsx'
 import { startRoutine } from '../training/TrainingScreen.tsx'
 import { SessionRecap } from '../training/SessionRecap.tsx'
@@ -168,7 +169,7 @@ export function TodayScreen() {
               <Icon name="plus" />
             </span>
           </div>
-          <MacroSummary n={totals} t={t} compact fiberGoal={fiberGoal} />
+          <MacroSummary n={totals} t={t} compact fiberGoal={fiberGoal} onPick={(k) => openMacroDetail(date, k)} />
         </button>
 
         <div className="grid-2">
