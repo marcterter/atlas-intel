@@ -355,3 +355,32 @@ test('jour refusé par le sheet du coach (ligne pas encore créée) : renvoyé �
   assert.deepEqual(coachMissing({ ok: false, message: 'date(s) absente(s) du suivi journalier : 2026-11-29, 2026-11-30' }), { days: ['2026-11-29', '2026-11-30'], sessions: [] })
   assert.deepEqual(coachMissing({ ok: true }), { days: [], sessions: [] })
 })
+
+test('changement de jeton : la synchro bascule sur le nouveau dès que le script le prend', async () => {
+  useStore.getState().setSync({ nextToken: 'nouveau-jeton-456' })
+  const base = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
+    const tok = body?.token ?? new URL(url).searchParams.get('token')
+    if (tok === 'jeton-de-test-123') return json({ ok: false, error: 'Jeton invalide : vérifie qu’il est identique dans l’app et dans le script.' })
+    if (url.includes('action=ping')) return json({ ok: true, version: 13, sheet: 'Forge' })
+    return base(input, init)
+  }) as typeof fetch
+  food('Riz')
+  const r = await syncNow()
+  assert.equal(r.ok, true)
+  const s = useStore.getState().sync
+  assert.equal(s.token, 'nouveau-jeton-456')
+  assert.equal(s.nextToken, null)
+  assert.equal(dirtyCount(useStore.getState()), 0)
+})
+
+test('changement de jeton : tant que le script a l’ancien, rien ne bascule', async () => {
+  useStore.getState().setSync({ nextToken: 'nouveau-jeton-456' })
+  food('Pâtes')
+  const r = await syncNow()
+  assert.equal(r.ok, true)
+  assert.equal(useStore.getState().sync.token, 'jeton-de-test-123')
+  assert.equal(useStore.getState().sync.nextToken, 'nouveau-jeton-456')
+})

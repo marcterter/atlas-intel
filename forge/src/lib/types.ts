@@ -337,6 +337,8 @@ export interface SyncConfig {
   contexteKey?: string | null
   /** Jours et séances que le sheet du coach n'a pas pris (ligne ou semaine pas encore créée) : renvoyés plus tard. */
   coachRetry?: { days: ISODate[]; sessions: string[] } | null
+  /** Nouveau jeton en cours de changement : l'app garde l'ancien tant que le script redéployé ne l'accepte pas. */
+  nextToken?: string | null
 }
 
 export type ProgramChangeType = 'series' | 'reps' | 'rir' | 'ajouter' | 'retirer' | 'remplacer'

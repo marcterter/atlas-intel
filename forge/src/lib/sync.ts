@@ -406,7 +406,7 @@ let queuedNotesFirst = false
 export function syncNow(opts: SyncOptions = {}): Promise<SyncResult> {
   if (!running) {
     runningPulls = !opts.pushOnly
-    running = doSync(opts).finally(() => {
+    running = doSyncOrSwap(opts).finally(() => {
       running = null
     })
     return running
@@ -422,6 +422,26 @@ export function syncNow(opts: SyncOptions = {}): Promise<SyncResult> {
   }
   queued ??= running.then(next, next)
   return queued
+}
+
+/** Passe au nouveau jeton (changement de jeton validé par le script). */
+export function adoptNextToken(): void {
+  const { nextToken } = useStore.getState().sync
+  if (nextToken) useStore.getState().setSync({ token: nextToken, nextToken: null, lastError: null })
+}
+
+/**
+ * Pendant un changement de jeton : dès que le script redéployé refuse l'ancien jeton et accepte le
+ * nouveau, l'app bascule toute seule et relance la synchro.
+ */
+async function doSyncOrSwap(opts: SyncOptions): Promise<SyncResult> {
+  const r = await doSync(opts)
+  const { url, nextToken } = useStore.getState().sync
+  if (r.ok || !nextToken || !/jeton invalide/i.test(r.message)) return r
+  const p = await ping(url, nextToken)
+  if (!p.ok) return r
+  adoptNextToken()
+  return doSync(opts)
 }
 
 type CoachRetry = { days: ISODate[]; sessions: string[] }

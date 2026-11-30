@@ -6,7 +6,7 @@ import { ProgramImport } from './ProgramImport.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { randomToken } from '../../lib/id.ts'
-import { dirtyCount, ping, scriptOutdated, syncNow, SCRIPT_VERSION } from '../../lib/sync.ts'
+import { adoptNextToken, dirtyCount, ping, scriptOutdated, syncNow, SCRIPT_VERSION } from '../../lib/sync.ts'
 import { agentLink } from '../../lib/agent.ts'
 import { timeAgo } from '../../lib/format.ts'
 
@@ -29,11 +29,40 @@ export function SyncSetup() {
   const [url, setUrl] = useState(sync.url)
   const photosAgent = useStore((s) => s.settings.photosAgent)
   const updateSettings = useStore((s) => s.updateSettings)
-  const [token] = useState(() => sync.token || randomToken())
+  const [fresh] = useState(() => randomToken())
+  const token = sync.token || fresh
   useEffect(() => {
     // Le jeton est mémorisé tout de suite : il doit rester identique à celui collé dans le script.
     if (!useStore.getState().sync.token) setSync({ token })
   }, [token, setSync])
+  // Changement de jeton : le script copié porte le nouveau, l'app garde l'ancien jusqu'à la validation.
+  const next = sync.nextToken || null
+  const scriptToken = next ?? token
+  const [checking, setChecking] = useState(false)
+  const [changed, setChanged] = useState(false)
+  const startChange = async () => {
+    const ok = await confirmDialog({
+      title: 'Changer de jeton ?',
+      message:
+        'L’app crée un nouveau jeton. Ensuite : 1. recopie le script depuis le guide et redéploie-le (Nouvelle version) ; 2. touche « Valider le nouveau jeton » ; 3. recopie l’URL de ton Raccourci des pas ; 4. donne le nouveau lien de l’agent à tes tâches planifiées. D’ici là, tout continue avec l’ancien jeton.',
+      confirm: 'Créer un nouveau jeton',
+    })
+    if (ok) setSync({ nextToken: randomToken() })
+  }
+  const validateNext = async () => {
+    if (!next) return
+    setChecking(true)
+    const r = await ping(sync.url, next)
+    setChecking(false)
+    if (!r.ok) {
+      ui.toast(/jeton invalide/i.test(r.message) ? 'Le script a encore l’ancien jeton : colle le nouveau script puis choisis « Nouvelle version »' : r.message, 'err')
+      return
+    }
+    adoptNextToken()
+    setChanged(true)
+    ui.toast('Nouveau jeton actif', 'ok')
+    void syncNow()
+  }
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
 
@@ -86,13 +115,13 @@ export function SyncSetup() {
         </div>
 
         {sync.enabled && outdated && (
-          <button className="callout warn pressable" style={{ textAlign: 'left' }} onClick={() => ui.push(<SheetGuide token={token} />)}>
+          <button className="callout warn pressable" style={{ textAlign: 'left' }} onClick={() => ui.push(<SheetGuide token={scriptToken} />)}>
             <b>Nouvelle version du script ({SCRIPT_VERSION})</b> : {scriptNews(sync.scriptVersion ?? 0)}
             Recopie le script depuis le guide, colle-le à la place de l’ancien, puis Déployer → Gérer les déploiements → ✏️ → Nouvelle version.
           </button>
         )}
 
-        <button className="card pressable" onClick={() => ui.push(<SheetGuide token={token} />)}>
+        <button className="card pressable" onClick={() => ui.push(<SheetGuide token={scriptToken} />)}>
           <div className="row">
             <div className="icon-tile">
               <Icon name="book" size={20} />
@@ -126,6 +155,37 @@ export function SyncSetup() {
             </button>
           </div>
         </Field>
+        {sync.enabled && !next && (
+          <button className="link-btn small" style={{ alignSelf: 'flex-start' }} onClick={() => void startChange()}>
+            Changer de jeton
+          </button>
+        )}
+        {next && (
+          <div className="callout warn stack" style={{ gap: 8 }}>
+            <div className="bold">Changement de jeton en cours</div>
+            <div className="small">
+              1. Recopie le script (il contient le nouveau jeton), colle-le à la place de l’ancien dans Apps Script, puis Déployer → Gérer les déploiements → ✏️ → Nouvelle version.
+            </div>
+            <button className="btn soft small" onClick={() => ui.push(<SheetGuide token={next} />)}>
+              <Icon name="copy" size={16} /> Copier le nouveau script (guide)
+            </button>
+            <div className="small">2. Une fois redéployé :</div>
+            <button className="btn small" disabled={checking || !urlOk} onClick={() => void validateNext()}>
+              {checking ? <Spinner /> : <Icon name="check" size={16} />} Valider le nouveau jeton
+            </button>
+            <div className="faint tiny">
+              Nouveau jeton : <span className="mono">{next}</span>. Tant que tu n’as pas validé, l’app garde l’ancien (la synchro bascule aussi toute seule dès que le script accepte le nouveau).
+            </div>
+            <button className="link-btn small" style={{ alignSelf: 'flex-start' }} onClick={() => setSync({ nextToken: null })}>
+              Annuler le changement
+            </button>
+          </div>
+        )}
+        {changed && !next && (
+          <div className="callout accent small">
+            Nouveau jeton actif. Il reste 2 choses : <b>3.</b> Profil → Pas automatiques : recopie l’URL dans ton Raccourci ; <b>4.</b> « Copier le lien de l’agent » (plus bas) et donne-le à tes tâches planifiées.
+          </div>
+        )}
 
         <Field label="2. URL de l’application web Apps Script" hint="Elle se termine par /exec.">
           <input
