@@ -2522,6 +2522,18 @@ code,
   font-size: 14px;
   font-weight: 600;
 }
+.live-last > span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.live-last small {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+}
 
 /* Agent de nuit : photos de repas, comptes rendus dictés, réponses à appliquer. */
 .photo-slot.meal-photo {

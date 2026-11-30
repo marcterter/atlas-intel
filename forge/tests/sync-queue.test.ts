@@ -2,7 +2,7 @@
 import { test, afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultData, useStore } from '../src/store/store.ts'
-import { dirtyCount, dirtyRev, friendlyError, pushOnLeave, syncNow } from '../src/lib/sync.ts'
+import { buildPayload, dirtyCount, dirtyRev, friendlyError, pushOnLeave, syncNow } from '../src/lib/sync.ts'
 import { todayISO } from '../src/lib/date.ts'
 
 const URL_EXEC = 'https://script.google.com/macros/s/test/exec'
@@ -167,6 +167,32 @@ test('pushOnLeave : rien sans changement, pendant une séance, hors connexion ou
   useStore.getState().deleteEntry(big)
   assert.ok(pushOnLeave(), 'sinon, l’aliment en attente part')
   assert.equal(calls.length, 1)
+})
+
+test('pushOnLeave : semaine chargée en notes et jour à renvoyer, au-delà de 60 000 : les données partent sans le contexte', async () => {
+  await syncNow()
+  calls = []
+  // Contexte de l'agent bien rempli (une trentaine de comptes rendus dictés de la semaine)…
+  for (let i = 0; i < 30; i++) useStore.getState().addAgentNote({ kind: 'journee', date: todayISO(), text: `Note ${i} ${'genou qui tire, RIR 0, mal dormi '.repeat(50)}` })
+  // … et un jour à renvoyer.
+  food('z'.repeat(30_000))
+  const key = useStore.getState().sync.contexteKey
+  const bytes = (b: string) => new TextEncoder().encode(b).length
+  const st = useStore.getState()
+  assert.ok(bytes(JSON.stringify(buildPayload(st, structuredClone(st.dirty)))) > 60_000, 'avec le contexte : trop gros pour un envoi keepalive')
+  const body = pushOnLeave()
+  assert.ok(body, 'le jour part quand même')
+  assert.ok(bytes(body) <= 60_000)
+  const c = calls[0]
+  assert.equal(c.keepalive, true)
+  assert.ok((c.body?.days as unknown[]).length > 0, 'avec les jours')
+  assert.equal(c.body?.contexte, undefined, 'sans le contexte de l’agent')
+  assert.equal(c.body?.ecarts, undefined, 'ni le récap des écarts')
+  assert.equal(useStore.getState().sync.contexteKey, key, 'empreinte inchangée : la prochaine synchro envoie le contexte')
+  assert.ok(dirtyCount(useStore.getState()) > 0, 'le jour reste marqué')
+  await syncNow()
+  const full = pushes().pop()
+  assert.ok(notesOf(full!).length > 10, 'la synchro complète envoie le contexte avec ses notes')
 })
 
 test('pushOnLeave : une note juste ajoutée part tout de suite, en keepalive, sans rien effacer', async () => {

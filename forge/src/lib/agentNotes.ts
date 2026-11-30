@@ -226,19 +226,36 @@ export type DebriefMirrorOp = { op: 'add'; text: string } | { op: 'update'; id: 
 
 const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
 
-/** Retire de la note de séance chaque morceau (« a · b ») ajouté par appendNote, en partant de la fin. */
+/** Séparateurs d'une note de séance : le « · » d'appendNote, un retour à la ligne (Détail, Noter → « Séance · … »). */
+const NOTE_SEP = /( · |[ \t\r]*\n\s*)/
+
+/**
+ * Retire de la note de séance chaque morceau (« a · b ») ajouté par appendNote, en partant de la fin. Ce que
+ * Marc a écrit à la suite, après un « · » ou un retour à la ligne, reste avec ses propres séparateurs.
+ */
 function stripPieces(text: string, pieces: string[]): string {
-  let segs = text.split(' · ')
+  // split avec le séparateur capturé : morceau, séparateur, morceau…
+  const parts = text.split(NOTE_SEP)
+  const segs = parts.filter((_, i) => i % 2 === 0)
+  const seps = parts.filter((_, i) => i % 2 === 1)
   for (const p of pieces) {
-    const ps = p.split(' · ').map((x) => x.trim())
+    const ps = p
+      .split(NOTE_SEP)
+      .filter((_, i) => i % 2 === 0)
+      .map((x) => x.trim())
     for (let i = segs.length - ps.length; i >= 0; i--) {
       if (ps.every((x, k) => segs[i + k].trim() === x)) {
-        segs = [...segs.slice(0, i), ...segs.slice(i + ps.length)]
+        segs.splice(i, ps.length)
+        // Le séparateur d'avant est venu avec le morceau ; en tête de note, c'est celui d'après qui part.
+        seps.splice(Math.max(0, i - 1), ps.length)
         break
       }
     }
   }
-  return segs.join(' · ').trim()
+  return segs
+    .map((x, i) => (i ? seps[i - 1] : '') + x)
+    .join('')
+    .trim()
 }
 
 /**

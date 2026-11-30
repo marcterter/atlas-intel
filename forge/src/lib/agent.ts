@@ -121,8 +121,9 @@ const FRESH_MAX: Record<NoteKind, number> = { dicte: 1500, seance: 1500, exercic
 /** Semaines d'avant : le fil, en bref (assez pour voir ce qui revient). */
 const OLD_MAX = 160
 /**
- * Mesuré en JSON : le contexte tient dans une seule cellule du sheet (50 000 caractères au plus), et l'envoi
- * en quittant l'app sous 60 000 (mesuré à 42-44 000 pour une semaine très remplie).
+ * Mesuré en JSON : le contexte tient dans une seule cellule du sheet (50 000 caractères au plus), environ 35 000
+ * pour une semaine très remplie avec un programme de 4 séances. Avec 3 jours et 2 séances à renvoyer, l'envoi en
+ * quittant l'app passe alors 60 000 (62-66 000) : il part sans le contexte (pushOnLeave), la synchro suivante l'envoie.
  */
 const NOTES_BUDGET = 32000
 /** Au-delà de 50 000 caractères, la cellule refuse le contexte et toute la synchro échoue : on garde de la marge. */

@@ -565,8 +565,16 @@ export function pushOnLeave(): string | null {
   if (!isConfigured(state) || !navigator.onLine || state.active) return null
   const payload = buildPayload(state, structuredClone(state.dirty))
   if (dirtyCount(state) === 0 && contexteKeyOf(payload) === state.sync.contexteKey) return null
-  const body = JSON.stringify({ action: 'push', token: state.sync.token, app: 'forge', version: 1, ...payload })
-  if (new TextEncoder().encode(body).length > LEAVE_MAX) return null
+  const head = { action: 'push', token: state.sync.token, app: 'forge', version: 1 }
+  const tooBig = (b: string) => new TextEncoder().encode(b).length > LEAVE_MAX
+  let body = JSON.stringify({ ...head, ...payload })
+  // Semaine chargée en notes, quelques jours à renvoyer : les données partent sans le contexte de l'agent ni le
+  // récap des écarts (le script garde les siens) ; contexteKey n'a pas bougé, la prochaine synchro les renvoie.
+  if (tooBig(body)) {
+    if (dirtyCount(state) === 0) return null
+    body = JSON.stringify({ ...head, ...payload, contexte: undefined, ecarts: undefined })
+    if (tooBig(body)) return null
+  }
   // 'visibilitychange' puis 'pagehide' à la fermeture : un seul envoi.
   if (body === lastLeave.body && Date.now() - lastLeave.at < 10_000) return null
   lastLeave = { body, at: Date.now() }

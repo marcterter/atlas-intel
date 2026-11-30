@@ -20,6 +20,13 @@ export type StorageMode = 'idb' | 'local' | 'memory'
 let mode: StorageMode = 'memory'
 /** Le gros bloc est bien dans IndexedDB (lu de là, ou écrit en entier depuis) : l'écriture légère suffit alors. */
 let blobInIdb = false
+/**
+ * IndexedDB a répondu au lancement : les données de la session partent de la copie la plus récente, et celle
+ * qu'elle écrit ensuite dans localStorage (IndexedDB perdu en route) peut l'emporter au lancement suivant.
+ * IndexedDB muet au lancement : la session part de localStorage (vieille copie, ou vide après l'accueil refait),
+ * qui ne doit jamais écraser IndexedDB ; son heure ne bouge pas (celle d'une copie qui était la plus récente).
+ */
+let loadedFromIdb = false
 let lastStamp = 0
 /** Toujours croissante, même pour deux écritures dans la même milliseconde. */
 const stamp = () => (lastStamp = Math.max(Date.now(), lastStamp + 1))
@@ -45,6 +52,7 @@ export async function loadData(): Promise<unknown | null> {
     try {
       const [v, live, savedAt] = await withTimeout(getMany([DATA_KEY, LIVE_KEY, SAVED_KEY], store), 4000)
       mode = 'idb'
+      loadedFromIdb = true
       const localSaved = readLocalSaved()
       lastStamp = Math.max(lastStamp, Number(savedAt) || 0, localSaved ?? 0)
       if (v != null && !preferLocal(localSaved, savedAt)) {
@@ -139,7 +147,7 @@ export async function saveData(data: { active: unknown; restTimer: unknown }, ho
   if (mode === 'local') {
     try {
       localStorage.setItem(DATA_KEY, JSON.stringify(data))
-      localStorage.setItem(SAVED_KEY, String(stamp()))
+      if (loadedFromIdb) localStorage.setItem(SAVED_KEY, String(stamp()))
     } catch {
       mode = 'memory'
     }

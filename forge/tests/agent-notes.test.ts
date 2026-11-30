@@ -4,7 +4,7 @@ import { applySessionNotes, appendNote, dayPatch, debriefMirrorOp, matchSessionE
 import { recentNotes } from '../src/lib/agent.ts'
 import { defaultData, useStore } from '../src/store/store.ts'
 import { todayISO } from '../src/lib/date.ts'
-import type { AgentNote, DayLog, Exercise, Session } from '../src/lib/types.ts'
+import type { AgentNote, AgentNoteResult, DayLog, Exercise, Session } from '../src/lib/types.ts'
 
 const at = (d: string, h = 18) => new Date(`${d}T${String(h).padStart(2, '0')}:00:00`).getTime()
 const custom: Exercise[] = [
@@ -200,6 +200,24 @@ test('compte rendu écrit sur la séance : une seule copie pour l’agent de nui
   assert.deepEqual(debriefMirrorOp({ ...s, imported: true }, [], {}, today), { op: 'none' }, 'séance importée')
   assert.deepEqual(debriefMirrorOp({ ...s, date: '2026-11-23' }, [], {}, today), { op: 'none' }, 'plus de 6 jours : hors de portée de l’agent')
   assert.equal(debriefMirrorOp({ ...s, date: '2026-11-24' }, [], {}, today).op, 'add', '6 jours : encore dans sa fenêtre')
+})
+
+test('réponse appliquée puis compte rendu de Marc à la ligne (Noter → « Séance · … », Détail) : seul son texte part', () => {
+  const today = '2026-11-30'
+  const s0 = { ...session('s1', '2026-11-29'), note: '' }
+  const dictated: AgentNote = { id: 'n1', date: '2026-11-29', kind: 'journee', text: 'Grosse séance, épaule qui tire', createdAt: 1 }
+  const result: AgentNoteResult = { id: 'n1', at: '', summary: '', foods: [], session: { note: 'Épaule droite qui tire en fin de développé', exercises: [{ name: 'Tirage inconnu', note: 'machine prise' }] } }
+  const applied = applySessionNotes(s0, result.session!, custom)
+  assert.equal(applied.note, 'Épaule droite qui tire en fin de développé · Tirage inconnu : machine prise')
+  const op = (note: string) => debriefMirrorOp({ ...applied, note }, [dictated], { n1: 'applique' }, today, { n1: result }, [{ ...applied, note }])
+  assert.deepEqual(op(applied.note!), { op: 'none' }, 'rien de Marc : rien ne part')
+  // editSessionDebrief joint l'existant et le texte dicté par une ligne vide.
+  assert.deepEqual(op(`${applied.note}\n\nRIR 1 sur la dernière, bonne énergie`), { op: 'add', text: 'RIR 1 sur la dernière, bonne énergie' })
+  assert.deepEqual(op(`${applied.note}\nRIR 1 sur la dernière`), { op: 'add', text: 'RIR 1 sur la dernière' }, 'retour à la ligne dans Détail')
+  assert.deepEqual(op(`${applied.note} · RIR 1 sur la dernière`), { op: 'add', text: 'RIR 1 sur la dernière' })
+  // Le texte de Marc garde ses propres retours à la ligne, avant comme après la réponse de l'agent.
+  assert.deepEqual(op(`Genou ok\n\n${applied.note}\nRIR 1\nBonne énergie`), { op: 'add', text: 'Genou ok\nRIR 1\nBonne énergie' })
+  assert.deepEqual(op(`Genou ok · ${applied.note}\n\nRIR 1`), { op: 'add', text: 'Genou ok\n\nRIR 1' })
 })
 
 test('comptes rendus d’une séance et où ils en sont', () => {

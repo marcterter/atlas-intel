@@ -168,7 +168,12 @@ export function ActiveSession() {
           </span>
           {lastTime && (
             <button className="live-last" onClick={() => ui.push(<SessionDetail sessionId={lastTime.id} />)}>
-              Dernière fois · {relativeDay(lastTime.date).toLowerCase()} <Icon name="chevron-right" size={16} />
+              {/* Le jour en dessous, en petit : la durée, les séries et le tonnage restent sur une ligne. */}
+              <span>
+                Dernière fois
+                <small>{relativeDay(lastTime.date).toLowerCase()}</small>
+              </span>
+              <Icon name="chevron-right" size={16} />
             </button>
           )}
         </div>

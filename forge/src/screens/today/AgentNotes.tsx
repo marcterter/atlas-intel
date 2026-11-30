@@ -171,10 +171,11 @@ export function NoteEditor({
   };
 
   // « Séance · … » : c'est le compte rendu de la séance elle-même (le même que sur le récap), pas un deuxième.
+  // L'éditeur reste ouvert dessous : Annuler y ramène avec le texte déjà dicté.
   const editSession = (id: string) => {
-    const extra = draft.text;
-    ui.pop();
-    void editSessionDebrief(id, extra).then((r) => {
+    void editSessionDebrief(id, draft.text).then((r) => {
+      if (r === "cancelled") return;
+      ui.pop();
       if (r === "saved")
         ui.toast(
           configured
