@@ -25,6 +25,7 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
   const sessions = useStore((s) => s.sessions)
   const custom = useStore((s) => s.customExercises)
   const syncOn = useStore((s) => isConfigured(s))
+  const night = useStore((s) => !!s.settings.nightAgent)
   // Séance pas encore partie au sheet (pas un récap rouvert le lendemain, envoyé depuis longtemps).
   const sending = useStore((s) => isConfigured(s) && !!s.dirty.sessions[sessionId])
   const updateSession = useStore((s) => s.updateSession)
@@ -140,7 +141,9 @@ export function SessionRecap({ sessionId }: { sessionId: string }) {
               Écris ou touche le micro du clavier pour dicter.{' '}
               {!syncOn
                 ? 'Relie Google Sheets (Profil) pour que tes agents le lisent.'
-                : mirrorVu === 'applique'
+                : !night
+                  ? 'Ton bilan du lundi le lit.'
+                  : mirrorVu === 'applique'
                   ? 'Déjà rangé par l’agent de nuit : tes changements vont directement au bilan du lundi.'
                   : mirrorVu === 'ignore'
                     ? 'Réponse de l’agent de nuit ignorée : tes changements vont directement au bilan du lundi.'

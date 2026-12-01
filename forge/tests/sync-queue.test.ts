@@ -278,6 +278,7 @@ test('« Récupérer » (fiche Pas) pendant un envoi seul : les pas sont bien re
 })
 
 test('note enregistrée juste avant de verrouiller : elle part avant les lectures et l’envoi des données', async () => {
+  useStore.getState().updateSettings({ nightAgent: true })
   food('riz')
   useStore.getState().addAgentNote({ kind: 'journee', date: todayISO(), text: 'mal dormi, apéro hier' })
   await syncNow({ notesFirst: true })
@@ -288,6 +289,7 @@ test('note enregistrée juste avant de verrouiller : elle part avant les lecture
 })
 
 test('notes : une refusée (photo perdue, script) ne bloque pas les suivantes ; compte rendu de séance recopié au passage', async () => {
+  useStore.getState().updateSettings({ nightAgent: true })
   const today = todayISO()
   // Photo seule dont l'image n'est plus sur le téléphone, puis une note refusée par le script, puis une note normale.
   const lost = useStore.getState().addAgentNote({ kind: 'repas', date: today, meal: 'diner', text: '', photo: 'ph_disparue' })
@@ -383,4 +385,13 @@ test('changement de jeton : tant que le script a l’ancien, rien ne bascule', a
   assert.equal(r.ok, true)
   assert.equal(useStore.getState().sync.token, 'jeton-de-test-123')
   assert.equal(useStore.getState().sync.nextToken, 'nouveau-jeton-456')
+})
+
+test('agent de nuit coupé : les notes restent sur le téléphone et vont au bilan du lundi dans le contexte', async () => {
+  useStore.getState().addAgentNote({ date: todayISO(), kind: 'journee', text: 'Grosse fatigue, mal dormi' })
+  const r = await syncNow({ notesFirst: true })
+  assert.equal(r.ok, true)
+  assert.equal(calls.filter((c) => c.body?.action === 'note_put').length, 0)
+  const push = calls.find((c) => c.body?.action === 'push')
+  assert.ok(JSON.stringify(push?.body?.contexte ?? {}).includes('Grosse fatigue'))
 })

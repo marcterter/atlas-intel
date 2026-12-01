@@ -65,6 +65,7 @@ export function NoteEditor({
   const update = useStore((s) => s.updateAgentNote);
   const del = useStore((s) => s.deleteAgentNote);
   const configured = useStore((s) => isConfigured(s));
+  const night = useStore((s) => !!s.settings.nightAgent);
   const version = useStore((s) => s.sync.scriptVersion ?? 0);
   const today = todayISO();
   const [draft, setDraft] = useState<
@@ -140,7 +141,7 @@ export function NoteEditor({
       ui.pop();
       if (!removed)
         ui.toast(
-          configured
+          configured && night
             ? "Compte rendu de la séance enregistré · l’agent de nuit s’en occupe"
             : "Compte rendu de la séance enregistré",
           "ok",
@@ -161,13 +162,15 @@ export function NoteEditor({
     } else add(n);
     ui.pop();
     ui.toast(
-      configured
-        ? "Noté · l’agent de nuit s’en occupe"
-        : "Noté · relie Google Sheets pour que l’agent la reçoive",
+      !configured
+        ? "Noté · relie Google Sheets pour que l’agent la reçoive"
+        : night
+          ? "Noté · l’agent de nuit s’en occupe"
+          : "Noté · ton bilan du lundi la lira",
       "ok",
     );
     // La note part avant le reste de la synchro : le téléphone est souvent verrouillé juste après.
-    if (configured) void syncNow({ notesFirst: true });
+    if (configured) void syncNow(night ? { notesFirst: true } : { pushOnly: true });
   };
 
   // « Séance · … » : c'est le compte rendu de la séance elle-même (le même que sur le récap), pas un deuxième.
@@ -346,10 +349,11 @@ export function NoteEditor({
             size={14}
             style={{ verticalAlign: -2, marginRight: 4 }}
           />
-          Dicte avec le micro du clavier · réponse demain sur Aujourd’hui
-          {draft.kind === "seance" ? " · notes par exercice" : ""}
+          {night
+            ? `Dicte avec le micro du clavier · réponse demain sur Aujourd’hui${draft.kind === "seance" ? " · notes par exercice" : ""}`
+            : "Dicte avec le micro du clavier · ton bilan du lundi la lira"}
         </div>
-        {configured && version > 0 && version < 13 && (
+        {night && configured && version > 0 && version < 13 && (
           <div className="callout small">
             Installe le script v13 (Profil → Google Sheets) pour que l’agent de
             nuit reçoive tes notes. Elles attendent sur ton téléphone d’ici là.
@@ -357,8 +361,8 @@ export function NoteEditor({
         )}
         {!configured && (
           <div className="callout small">
-            Relie ton Google Sheet (Profil → Google Sheets) pour que l’agent de
-            nuit reçoive tes notes.
+            Relie ton Google Sheet (Profil → Google Sheets) pour que tes agents
+            reçoivent tes notes.
           </div>
         )}
       </div>
@@ -424,7 +428,8 @@ export function NightAnswersSheet() {
 /** Sur Aujourd'hui (carte « Noter ») : les notes qui partent cette nuit, en une ligne. */
 export function WaitingNotesLine() {
   const waiting = useWaitingNotes();
-  if (!waiting.length) return null;
+  const night = useStore((s) => !!s.settings.nightAgent);
+  if (!night || !waiting.length) return null;
   const n = waiting.length;
   const unsent = waiting.filter((x) => x.sent !== noteKey(x)).length;
   const refused = waiting.filter((x) => x.sendError).length;

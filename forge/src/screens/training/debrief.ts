@@ -10,6 +10,8 @@ import { promptText } from '../../components/ui.tsx'
  */
 export function commitDebrief(id: string) {
   const s = useStore.getState()
+  // Sans agent de nuit, le compte rendu part avec la séance (Session.note) : rien à recopier.
+  if (!s.settings.nightAgent) return
   if (isConfigured(s) && s.mirrorSessionDebrief(id)) void syncNow({ notesFirst: true })
 }
 

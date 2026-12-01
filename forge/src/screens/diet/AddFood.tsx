@@ -44,6 +44,7 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
   const recipes = useStore((s) => s.recipes)
   const recents = useStore((s) => s.recents)
   const favorites = useStore((s) => s.favorites)
+  const night = useStore((s) => !!s.settings.nightAgent)
   const perso = usePersoFoods()
   const entries = useStore((s) => s.entries)
   const addEntry = useStore((s) => s.addEntry)
@@ -163,12 +164,14 @@ export function AddFood({ date, meal: initialMeal, onPick, title }: { date: ISOD
               </button>
             )}
             <div className="grid-2 addfood-grid">
-              <button className="btn soft small" onClick={() => ui.push(<QuickAdd date={date} meal={meal} />)}>
+              <button className="btn soft small" style={night ? undefined : { gridColumn: '1 / -1' }} onClick={() => ui.push(<QuickAdd date={date} meal={meal} />)}>
                 <Icon name="bolt" size={18} /> Ajout rapide
               </button>
-              <button className="btn soft small" onClick={() => ui.push(<NoteEditor kind="repas" date={date} meal={meal} />)}>
-                <Icon name="camera" size={18} /> Photo du repas
-              </button>
+              {night && (
+                <button className="btn soft small" onClick={() => ui.push(<NoteEditor kind="repas" date={date} meal={meal} />)}>
+                  <Icon name="camera" size={18} /> Photo du repas
+                </button>
+              )}
               <button className="btn soft small" onClick={() => ui.push(<CustomFoodForm onSaved={open} />)}>
                 <Icon name="plus" size={18} /> Nouvel aliment
               </button>

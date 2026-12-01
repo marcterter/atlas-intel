@@ -28,6 +28,7 @@ export function SyncSetup() {
   const outdated = useStore((s) => scriptOutdated(s))
   const [url, setUrl] = useState(sync.url)
   const photosAgent = useStore((s) => s.settings.photosAgent)
+  const nightAgent = useStore((s) => !!s.settings.nightAgent)
   const updateSettings = useStore((s) => s.updateSettings)
   const [fresh] = useState(() => randomToken())
   const token = sync.token || fresh
@@ -226,6 +227,22 @@ export function SyncSetup() {
                 </div>
               </div>
               <Toggle on={!!photosAgent} onChange={(v) => updateSettings({ photosAgent: v })} label="Photos des bilans pour l’agent" />
+            </div>
+            <div className="row-between" style={{ gap: 10, marginTop: 4 }}>
+              <div>
+                <div className="small bold">Agent de nuit</div>
+                <div className="faint tiny">
+                  Analyse la nuit tes photos de repas et range tes comptes rendus par exercice. Coupé, le bilan du lundi lit quand même tous tes comptes rendus et tes notes.
+                </div>
+              </div>
+              <Toggle
+                on={nightAgent}
+                onChange={(v) => {
+                  updateSettings({ nightAgent: v })
+                  if (v) ui.toast('Agent de nuit activé dans l’app · demande à Claude de relancer sa tâche planifiée', 'ok')
+                }}
+                label="Agent de nuit"
+              />
             </div>
           </div>
         )}

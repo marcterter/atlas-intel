@@ -379,7 +379,8 @@ async function uploadExtras(url: string, token: string, early = 0): Promise<stri
   const parts: string[] = []
   const photos = await uploadPhotosSafe(url, token)
   if (photos) parts.push(photosText(photos))
-  const n = early + (await uploadNotesSafe(url, token))
+  // Agent de nuit coupé : les notes restent sur le téléphone, le bilan du lundi les reçoit dans le contexte.
+  const n = early + (useStore.getState().settings.nightAgent ? await uploadNotesSafe(url, token) : 0)
   if (n) parts.push(`${n} note${n > 1 ? 's' : ''} pour l’agent de nuit`)
   return parts.join(' · ')
 }
@@ -509,7 +510,7 @@ async function doSync({ pullOnly, pushOnly, notesFirst }: SyncOptions): Promise<
   let pulledSteps = 0
   // Note tout juste enregistrée : elle part avant les lectures et l'envoi des données, au cas où l'iPhone
   // suspendrait l'app peu après le verrouillage.
-  const early = notesFirst && !pullOnly ? await uploadNotesSafe(url, token) : 0
+  const early = notesFirst && !pullOnly && useStore.getState().settings.nightAgent ? await uploadNotesSafe(url, token) : 0
   if (!pushOnly) {
     // Les trois lectures en même temps ; conseils et réponses de l'agent gèrent leurs propres erreurs.
     const [steps] = await Promise.allSettled([pullSteps(url, token), pullConseils(url, token), pullNoteResults(url, token)])

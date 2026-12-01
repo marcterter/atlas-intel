@@ -126,11 +126,12 @@ export function NoterCard({ date }: { date: ISODate }) {
   const items = useMemo(() => dayCardio({ cardio, sessions, customExercises }, date), [cardio, sessions, customExercises, date])
   const week = useMemo(() => weekCardioMinutes({ cardio, sessions, customExercises }, date), [cardio, sessions, customExercises, date])
   const today = todayISO()
+  const night = useStore((s) => !!s.settings.nightAgent)
 
   return (
     <div className="card">
       {date <= today ? (
-        <div className="grid-3">
+        <div className={night ? 'grid-3' : 'grid-2'}>
           <button className="btn soft small noter-btn" onClick={() => ui.push(<CardioSheet date={date} />)}>
             <Icon name="zap" size={18} />
             Cardio
@@ -139,10 +140,12 @@ export function NoterCard({ date }: { date: ISODate }) {
             <Icon name="note" size={18} />
             Compte rendu
           </button>
-          <button className="btn soft small noter-btn" onClick={() => ui.push(<NoteEditor kind="repas" date={date} />)}>
-            <Icon name="camera" size={18} />
-            Photo repas
-          </button>
+          {night && (
+            <button className="btn soft small noter-btn" onClick={() => ui.push(<NoteEditor kind="repas" date={date} />)}>
+              <Icon name="camera" size={18} />
+              Photo repas
+            </button>
+          )}
         </div>
       ) : (
         <button className="btn soft small block" onClick={() => ui.push(<CardioSheet date={date} />)}>

@@ -320,6 +320,8 @@ export interface Settings {
   shortcutName: string
   /** Photos des bilans envoyées à l'agent du lundi (dossier privé du Google Drive) ; null : pas encore demandé. */
   photosAgent?: boolean | null
+  /** Agent de nuit (photos de repas, comptes rendus rangés la nuit) : coupé par défaut, le bilan du lundi lit déjà les notes. */
+  nightAgent?: boolean
 }
 
 export interface SyncConfig {
