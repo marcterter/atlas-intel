@@ -290,6 +290,8 @@ export interface CheckIn {
   at: number
   /** Capture d'écran de ta semaine dans myAir (heures de PPC, événements/h, masque), pour l'agent du lundi. */
   myair?: string
+  /** Autres photos (bras, jambes, détails…) : sur le téléphone et partagées au coach ; l'agent du lundi compare face, profil et dos. */
+  autres?: string[]
   /** Photos déjà envoyées à l'agent du lundi (dans ton Google Drive) : la photo envoyée, par emplacement. */
   envoye?: Partial<Record<PhotoSlot, string>>
 }

@@ -28,6 +28,32 @@ const POSES: { key: PhotoPose; label: string }[] = [
   { key: 'profil', label: 'Profil' },
   { key: 'dos', label: 'Dos' },
 ]
+/** Photos en plus de face, profil et dos. */
+const MAX_AUTRES = 12
+
+/** Bouton qui ouvre la galerie en sélection multiple. */
+function PickMany({ label, disabled, onPick }: { label: string; disabled?: boolean; onPick: (files: File[]) => void }) {
+  const ref = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <button className="link-btn small" disabled={disabled} onClick={() => ref.current?.click()}>
+        <Icon name="plus" size={14} style={{ verticalAlign: -2 }} /> {label}
+      </button>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/*"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? [])
+          if (files.length) onPick(files)
+          e.target.value = ''
+        }}
+      />
+    </>
+  )
+}
 
 export function usePhotoUrl(id: string | undefined): string | null {
   const [url, setUrl] = useState<string | null>(null)
@@ -51,12 +77,12 @@ export function usePhotoUrl(id: string | undefined): string | null {
   return url
 }
 
-function PhotoSlot({ id, label, onPick, onClear }: { id?: string; label: string; onPick?: (f: File) => void; onClear?: () => void }) {
+function PhotoSlot({ id, label, onPick, onPickMany, onClear }: { id?: string; label: string; onPick?: (f: File) => void; onPickMany?: (f: File[]) => void; onClear?: () => void }) {
   const url = usePhotoUrl(id)
   const ref = useRef<HTMLInputElement>(null)
   return (
     <div>
-      <button className="photo-slot" style={{ width: '100%' }} onClick={() => (onPick ? ref.current?.click() : undefined)}>
+      <button className="photo-slot" style={{ width: '100%' }} onClick={() => (onPick || onPickMany ? ref.current?.click() : undefined)}>
         {url ? (
           <img src={url} alt={label} />
         ) : (
@@ -66,15 +92,17 @@ function PhotoSlot({ id, label, onPick, onClear }: { id?: string; label: string;
           </span>
         )}
       </button>
-      {onPick && (
+      {(onPick || onPickMany) && (
         <input
           ref={ref}
           type="file"
           accept="image/*"
+          multiple={!!onPickMany}
           style={{ display: 'none' }}
           onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) onPick(f)
+            const files = Array.from(e.target.files ?? [])
+            if (onPickMany && files.length) onPickMany(files)
+            else if (files[0]) onPick?.(files[0])
             e.target.value = ''
           }}
         />
@@ -96,6 +124,10 @@ async function sharePhotos(c: CheckIn) {
     if (!id) continue
     const blob = await getPhoto(id)
     if (blob) files.push(new File([blob], `bilan-${c.date}-${p.key}.jpg`, { type: 'image/jpeg' }))
+  }
+  for (const [i, id] of (c.autres ?? []).entries()) {
+    const blob = await getPhoto(id)
+    if (blob) files.push(new File([blob], `bilan-${c.date}-autre-${i + 1}.jpg`, { type: 'image/jpeg' }))
   }
   if (!files.length) return
   try {
@@ -135,6 +167,40 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
     }
   }
 
+  // Plusieurs photos d'un coup (galerie) : dans l'ordre choisi, elles remplissent face, profil et dos encore
+  // vides, puis « Autres photos ».
+  const addPhotos = async (files: File[]) => {
+    setBusy(true)
+    const free = POSES.filter((p) => !draft.photos[p.key]).map((p) => p.key)
+    const room = MAX_AUTRES - (draft.autres?.length ?? 0)
+    const poses: Partial<Record<PhotoPose, string>> = {}
+    const autres: string[] = []
+    let bad = 0
+    let skipped = 0
+    for (const f of files) {
+      const pose = free.shift()
+      if (!pose && autres.length >= room) {
+        skipped++
+        continue
+      }
+      try {
+        const id = uid('ph')
+        await putPhoto(id, await compressImage(f))
+        if (pose) poses[pose] = id
+        else autres.push(id)
+      } catch {
+        bad++
+      }
+    }
+    setDraft((d) => ({ ...d, photos: { ...d.photos, ...poses }, autres: [...(d.autres ?? []), ...autres] }))
+    setBusy(false)
+    const placed = Object.keys(poses).map((k) => POSES.find((p) => p.key === k)?.label.toLowerCase())
+    const parts = [...(placed.length ? [placed.join(', ')] : []), ...(autres.length ? [`${autres.length} autre${autres.length > 1 ? 's' : ''}`] : [])]
+    if (parts.length) ui.toast(`Ajouté : ${parts.join(' + ')}`, 'ok')
+    if (skipped) ui.toast(`${skipped} photo${skipped > 1 ? 's' : ''} de trop (${MAX_AUTRES} autres au plus)`, 'err')
+    else if (bad) ui.toast(`${bad} photo${bad > 1 ? 's' : ''} illisible${bad > 1 ? 's' : ''}`, 'err')
+  }
+
   // Enregistrer : la première fois qu'il y a des photos, on demande si elles peuvent aller à l'agent du lundi.
   const onSave = async () => {
     const hasPhotos = Object.keys(draft.photos).length > 0 || !!draft.myair
@@ -166,7 +232,7 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
               aria-label="Supprimer"
               onClick={async () => {
                 if (await confirmDialog({ title: 'Supprimer ce bilan ?', confirm: 'Supprimer', danger: true })) {
-                  Object.values(existing.photos).forEach((p) => p && void deletePhoto(p))
+                  ;[...Object.values(existing.photos), existing.myair, ...(existing.autres ?? [])].forEach((p) => p && void deletePhoto(p))
                   del(existing.id)
                   ui.pop()
                 }
@@ -197,7 +263,10 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
             </Field>
           ))}
         </div>
-        <div className="section-label">Photos {busy && <span className="spinner" />}</div>
+        <div className="row-between" style={{ alignItems: 'center' }}>
+          <div className="section-label" style={{ margin: 0 }}>Photos {busy && <span className="spinner" />}</div>
+          <PickMany label="Choisir plusieurs photos" disabled={busy} onPick={(f) => void addPhotos(f)} />
+        </div>
         <div className="grid-3">
           {POSES.map((p) => (
             <PhotoSlot
@@ -213,6 +282,15 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
             />
           ))}
         </div>
+        <div className="section-label">
+          Autres photos{draft.autres?.length ? ` · ${draft.autres.length}/${MAX_AUTRES}` : ''}
+        </div>
+        <div className="grid-3">
+          {(draft.autres ?? []).map((id, i) => (
+            <PhotoSlot key={id} id={id} label={`Photo ${i + 1}`} onClear={() => setDraft((d) => ({ ...d, autres: (d.autres ?? []).filter((x) => x !== id) }))} />
+          ))}
+          {(draft.autres?.length ?? 0) < MAX_AUTRES && <PhotoSlot label="Ajouter" onPickMany={(f) => void addPhotos(f)} />}
+        </div>
         <div className="faint tiny">
           Même lumière, même heure, même tenue d’une semaine à l’autre, entre vendredi et dimanche pour l’agent du lundi.{' '}
           {photosAgent ? 'Elles partent aussi dans un dossier privé de ton Google Drive, pour lui.' : 'Les photos restent sur ton téléphone.'}
@@ -224,7 +302,7 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
             Capture d’écran de ta semaine dans myAir (heures d’utilisation, événements/h, masque) : l’agent la lit avec tes photos.
           </div>
         </div>
-        {Object.keys(draft.photos).length > 0 && (
+        {Object.keys(draft.photos).length + (draft.autres?.length ?? 0) > 0 && (
           <button className="btn soft block" onClick={() => void sharePhotos(draft)}>
             <Icon name="upload" size={18} /> Envoyer les photos au coach
           </button>
@@ -426,6 +504,7 @@ export function BilanTab() {
 function CheckInRow({ c }: { c: CheckIn }) {
   const thumb = usePhotoUrl(c.photos.face ?? c.photos.profil ?? c.photos.dos)
   const nMeasures = Object.values(c.measures).filter((v) => v != null).length
+  const nPhotos = Object.keys(c.photos).length + (c.autres?.length ?? 0)
   return (
     <button className="list-item" onClick={() => ui.push(<CheckInEditor checkinId={c.id} />)}>
       {thumb ? <img className="food-thumb" src={thumb} alt="" /> : <div className="food-thumb" />}
@@ -434,7 +513,7 @@ function CheckInRow({ c }: { c: CheckIn }) {
           {cap(relativeDay(c.date))}
         </div>
         <div className="meta">
-          {nMeasures} mesure{nMeasures > 1 ? 's' : ''} · {Object.keys(c.photos).length} photo{Object.keys(c.photos).length > 1 ? 's' : ''}
+          {nMeasures} mesure{nMeasures > 1 ? 's' : ''} · {nPhotos} photo{nPhotos > 1 ? 's' : ''}
           {c.measures.taille != null ? ` · taille ${fmtKg(c.measures.taille)} cm` : ''}
         </div>
       </div>
