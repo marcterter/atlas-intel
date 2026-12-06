@@ -86,14 +86,42 @@ export function Toasts() {
   )
 }
 
+/**
+ * Partie de l'écran visible au-dessus du clavier de l'iPhone. Dans l'app installée, le clavier ne pousse pas
+ * les éléments fixés en bas : sans ça, la fenêtre de saisie passe dessous.
+ */
+function useKeyboardBox(active: boolean): { top: number; height: number } | null {
+  const [box, setBox] = useState<{ top: number; height: number } | null>(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!active || !vv) {
+      setBox(null)
+      return
+    }
+    const update = () => {
+      const hidden = window.innerHeight - vv.height
+      setBox(hidden > 80 ? { top: Math.round(vv.offsetTop), height: Math.round(vv.height) } : null)
+    }
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => {
+      vv.removeEventListener('resize', update)
+      vv.removeEventListener('scroll', update)
+    }
+  }, [active])
+  return box
+}
+
 export function DialogHost() {
   const dialog = useUI((s) => s.dialog)
   const locked = useUI((s) => s.dialogLocked)
   const close = useUI((s) => s.closeDialog)
+  const kb = useKeyboardBox(!!dialog)
   if (!dialog) return null
   return (
     // Un texte en cours de saisie (note dictée, compte rendu) ne se perd pas d'un pouce qui touche le fond.
-    <div className="modal-backdrop" onClick={locked ? undefined : close}>
+    <div className={`modal-backdrop${kb ? ' kb-open' : ''}`} style={kb ? { top: kb.top, height: kb.height, bottom: 'auto' } : undefined} onClick={locked ? undefined : close}>
       <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog">
         {dialog}
       </div>
@@ -448,7 +476,7 @@ function TextPrompt({ title, initial, placeholder, multiline, onDone }: { title:
       <h3>{title}</h3>
       {multiline ? (
         // Assez haut pour relire un compte rendu dicté sans faire défiler une petite boîte.
-        <textarea className="input note-dictate" rows={6} style={{ maxHeight: '40vh' }} value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} autoFocus />
+        <textarea className="input note-dictate" rows={6} value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} autoFocus />
       ) : (
         <input className="input" value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} autoFocus />
       )}

@@ -1126,6 +1126,18 @@ textarea.input {
   opacity: 0.6;
 }
 
+.modal .note-dictate {
+  max-height: 40vh;
+}
+/* Clavier ouvert : la fenêtre tient dans la partie visible, posée juste au-dessus du clavier. */
+.modal-backdrop.kb-open .modal {
+  max-height: calc(100% - 12px);
+  padding-bottom: 12px;
+}
+.modal-backdrop.kb-open .note-dictate {
+  max-height: 30vh;
+}
+
 .modal h3 {
   margin: 4px 0 6px;
   font-family: var(--font-display);
