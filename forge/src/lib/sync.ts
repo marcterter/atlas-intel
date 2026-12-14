@@ -662,11 +662,22 @@ async function uploadPhotos(url: string, token: string): Promise<number> {
 
 async function uploadPhotosSafe(url: string, token: string): Promise<number> {
   try {
-    return await uploadPhotos(url, token)
-  } catch {
-    // Pas grave : on réessaiera à la prochaine synchro.
+    const n = await uploadPhotos(url, token)
+    if (useStore.getState().sync.photoError) useStore.getState().setSync({ photoError: null })
+    return n
+  } catch (e) {
+    // On réessaiera à la prochaine synchro, mais l'erreur reste visible (Profil → Google Sheets, bilan).
+    useStore.getState().setSync({ photoError: photoErrorText(e) })
     return 0
   }
+}
+
+/** Erreur d'envoi de photo en clair : le cas le plus courant est un script sans accès au Drive. */
+export function photoErrorText(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  if (/drive|autoris|permission|authoriz/i.test(msg))
+    return 'Ton script n’a pas accès à ton Google Drive : dans Apps Script, choisis la fonction « setup », touche Exécuter et accepte les autorisations, puis Synchroniser.'
+  return `Photos non envoyées : ${friendlyError(e)}`
 }
 
 /** Empreinte courte d'un texte (djb2), pour savoir si le contexte a changé depuis le dernier envoi. */

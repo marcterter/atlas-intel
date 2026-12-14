@@ -147,6 +147,7 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
   const save = useStore((s) => s.saveCheckIn)
   const del = useStore((s) => s.deleteCheckIn)
   const photosAgent = useStore((s) => s.settings.photosAgent)
+  const photoError = useStore((s) => s.sync.photoError ?? null)
   const updateSettings = useStore((s) => s.updateSettings)
   const configured = useStore((s) => isConfigured(s))
   const [draft, setDraft] = useState<CheckIn>(() => existing ?? { id: uid('c'), date: todayISO(), measures: {}, photos: {}, ratings: {}, note: '', at: Date.now() })
@@ -293,7 +294,16 @@ export function CheckInEditor({ checkinId }: { checkinId?: string }) {
         </div>
         <div className="faint tiny">
           Même lumière, même heure, même tenue d’une semaine à l’autre, entre vendredi et dimanche pour l’agent du lundi.{' '}
-          {photosAgent ? 'Elles partent aussi dans un dossier privé de ton Google Drive, pour lui.' : 'Les photos restent sur ton téléphone.'}
+          {photosAgent ? 'Elles partent aussi dans un dossier privé de ton Google Drive, pour lui.' : 'Les photos restent sur ton téléphone : l’agent du lundi ne les voit pas.'}
+          {!photosAgent && configured && (
+            <>
+              {' '}
+              <button className="link-btn tiny" onClick={() => updateSettings({ photosAgent: true })}>
+                Les lui envoyer
+              </button>
+            </>
+          )}
+          {photosAgent && photoError && <div className="small danger" style={{ marginTop: 4 }}>{photoError}</div>}
         </div>
         <div className="section-label">Capture myAir</div>
         <div className="grid-3">

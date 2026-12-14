@@ -395,3 +395,9 @@ test('agent de nuit coupé : les notes restent sur le téléphone et vont au bil
   const push = calls.find((c) => c.body?.action === 'push')
   assert.ok(JSON.stringify(push?.body?.contexte ?? {}).includes('Grosse fatigue'))
 })
+
+test('photos de bilan : un script sans accès au Drive donne une consigne claire', async () => {
+  const { photoErrorText } = await import('../src/lib/sync.ts')
+  assert.match(photoErrorText(new Error('Exception: You do not have permission to call DriveApp.getFoldersByName')), /« setup »/)
+  assert.match(photoErrorText(new Error('Délai dépassé')), /^Photos non envoyées/)
+})

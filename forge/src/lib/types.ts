@@ -343,6 +343,8 @@ export interface SyncConfig {
   coachRetry?: { days: ISODate[]; sessions: string[] } | null
   /** Nouveau jeton en cours de changement : l'app garde l'ancien tant que le script redéployé ne l'accepte pas. */
   nextToken?: string | null
+  /** Dernier échec d'envoi des photos de bilan (Drive non autorisé…), affiché au lieu d'être tu. */
+  photoError?: string | null
 }
 
 export type ProgramChangeType = 'series' | 'reps' | 'rir' | 'ajouter' | 'retirer' | 'remplacer'

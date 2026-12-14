@@ -6,7 +6,8 @@ import { ProgramImport } from './ProgramImport.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { randomToken } from '../../lib/id.ts'
-import { adoptNextToken, dirtyCount, ping, scriptOutdated, syncNow, SCRIPT_VERSION } from '../../lib/sync.ts'
+import { adoptNextToken, dirtyCount, photosToSend, ping, scriptOutdated, syncNow, SCRIPT_VERSION } from '../../lib/sync.ts'
+import { todayISO } from '../../lib/date.ts'
 import { agentLink } from '../../lib/agent.ts'
 import { timeAgo } from '../../lib/format.ts'
 
@@ -29,6 +30,8 @@ export function SyncSetup() {
   const [url, setUrl] = useState(sync.url)
   const photosAgent = useStore((s) => s.settings.photosAgent)
   const nightAgent = useStore((s) => !!s.settings.nightAgent)
+  const photoError = useStore((s) => s.sync.photoError ?? null)
+  const photosWaiting = useStore((s) => (s.settings.photosAgent ? photosToSend(s.checkins, todayISO()).length : 0))
   const updateSettings = useStore((s) => s.updateSettings)
   const [fresh] = useState(() => randomToken())
   const token = sync.token || fresh
@@ -228,6 +231,12 @@ export function SyncSetup() {
               </div>
               <Toggle on={!!photosAgent} onChange={(v) => updateSettings({ photosAgent: v })} label="Photos des bilans pour l’agent" />
             </div>
+            {photosAgent && photoError && <div className="small danger">{photoError}</div>}
+            {photosAgent && !photoError && photosWaiting > 0 && (
+              <div className="tiny faint">
+                {photosWaiting} photo{photosWaiting > 1 ? 's' : ''} en attente d’envoi · elles partent à la prochaine synchro
+              </div>
+            )}
             <div className="row-between" style={{ gap: 10, marginTop: 4 }}>
               <div>
                 <div className="small bold">Agent de nuit</div>
