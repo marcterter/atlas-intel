@@ -7,8 +7,8 @@ import { editWeight } from '../today/TodayScreen.tsx'
 import { useStore } from '../../store/store.ts'
 import { ui } from '../../store/ui.ts'
 import { deletePhoto, getPhoto, putPhoto } from '../../store/persist.ts'
-import { addDays, cap, dayLetter, formatShort, fromISO, relativeDay, todayISO, weekDays } from '../../lib/date.ts'
-import { weekAverage, weeklyAverages } from '../../lib/body.ts'
+import { addDays, cap, dayLetter, formatShort, fromISO, lastNDays, relativeDay, todayISO } from '../../lib/date.ts'
+import { rollingAverage, rollingDelta, rollingSeries, TONE_COLOR, trendTone, weekAverage, weeklyAverages } from '../../lib/body.ts'
 import { fmtKg, fmtSigned } from '../../lib/format.ts'
 import { uid } from '../../lib/id.ts'
 import { compressImage } from '../../lib/device.ts'
@@ -392,9 +392,12 @@ export function BilanTab() {
   const checkins = useStore((s) => s.checkins)
   const [view, setView] = useState<'journal' | 'evolution'>('journal')
   const today = todayISO()
-  const days = weekDays(today)
-  const wk = weekAverage(weighins, today)
-  const prev = weekAverage(weighins, addDays(today, -7))
+  const goal = useStore((s) => s.profile.goal)
+  const last7 = lastNDays(today, 7)
+  const roll = rollingAverage(weighins, today)
+  const rollDelta = rollingDelta(weighins, today)
+  const rolling = useMemo(() => rollingSeries(weighins, today, 90), [weighins, today])
+  const rollPoints = rolling.map((r) => ({ x: fromISO(r.date).getTime(), y: Math.round(r.avg * 10) / 10, label: formatShort(r.date), sub: `7 jours jusqu’au ${formatShort(r.date)} · ${r.count} pesée${r.count > 1 ? 's' : ''}` }))
   const lastCheck = checkins[checkins.length - 1]
   const weeks = useMemo(() => weeklyAverages(weighins, today, 12), [weighins, today])
   const points = weeks
@@ -420,20 +423,20 @@ export function BilanTab() {
               </div>
               <div className="faint tiny">Chaque matin, à jeun</div>
               <div className="big-number" style={{ marginTop: 8, fontSize: 26 }}>
-                {wk.avg != null ? fmtKg(Math.round(wk.avg * 10) / 10) : '–'}
+                {roll.avg != null ? fmtKg(Math.round(roll.avg * 10) / 10) : '–'}
                 <span className="tiny faint" style={{ fontFamily: 'var(--font-body)' }}>
                   {' '}
-                  kg moy.
+                  kg moy. 7 j
                 </span>
               </div>
               <div className="dots7" style={{ marginTop: 8, gap: 5 }}>
-                {days.map((d) => (
+                {last7.map((d) => (
                   <i key={d} className={`${weighins.some((w) => w.date === d) ? 'on' : ''} ${d === today ? 'today' : ''}`} style={{ width: 12, height: 12 }} title={dayLetter(d)} />
                 ))}
               </div>
-              {wk.avg != null && prev.avg != null && (
-                <div className="tiny" style={{ marginTop: 6, color: wk.avg - prev.avg <= 0 ? 'var(--ok)' : 'var(--warn)' }}>
-                  {fmtSigned(wk.avg - prev.avg, 1)} kg vs sem. dernière
+              {rollDelta != null && (
+                <div className="tiny" style={{ marginTop: 6, color: TONE_COLOR[trendTone(rollDelta, goal)] }}>
+                  {fmtSigned(rollDelta, 1)} kg vs 7 j avant
                 </div>
               )}
             </button>
@@ -479,7 +482,7 @@ export function BilanTab() {
 
           <div className="section-label">Pesées récentes</div>
           <div className="card flush list">
-            {weighins.length === 0 && <div className="empty small">Pèse-toi le matin : la moyenne de la semaine lisse les variations d’eau.</div>}
+            {weighins.length === 0 && <div className="empty small">Pèse-toi le matin : la moyenne sur 7 jours lisse les variations d’eau.</div>}
             {[...weighins].reverse().slice(0, 14).map((w) => (
               <button key={w.date} className="list-item" onClick={() => editWeight(w.date)}>
                 <div className="grow title">
@@ -493,8 +496,15 @@ export function BilanTab() {
       ) : (
         <>
           <div className="card" style={{ paddingTop: 20 }}>
+            <div className="bold">Moyenne glissante 7 jours</div>
+            <div className="faint tiny" style={{ marginBottom: 8 }}>
+              Ta vraie tendance : chaque point fait la moyenne des 7 derniers jours (au moins 3 pesées).
+            </div>
+            <LineChart data={rollPoints} color="var(--weight)" formatY={(n) => fmtKg(Math.round(n * 10) / 10)} formatValue={(p) => `${fmtKg(p.y)} kg`} emptyLabel="Pèse-toi au moins 3 matins sur 7 pour voir la tendance" />
+          </div>
+          <div className="card" style={{ paddingTop: 20 }}>
             <div className="bold" style={{ marginBottom: 8 }}>
-              Moyenne hebdomadaire
+              Moyenne par semaine (lundi → dimanche)
             </div>
             <LineChart data={points} color="var(--weight)" formatY={(n) => fmtKg(Math.round(n * 10) / 10)} formatValue={(p) => `${fmtKg(p.y)} kg`} emptyLabel="Pèse-toi quelques jours pour voir la tendance" />
           </div>

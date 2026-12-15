@@ -19,7 +19,7 @@ import { dayTargets } from '../../store/selectors.ts'
 import { ui, useUI } from '../../store/ui.ts'
 import { addDays, cap, dayLetter, dayNum, formatLong, lastNDays, relativeDay, todayISO, weekDays } from '../../lib/date.ts'
 import { dayTotals } from '../../lib/nutrition.ts'
-import { morningPending, weekAverage } from '../../lib/body.ts'
+import { morningPending, rollingAverage, rollingDelta, TONE_COLOR, trendTone } from '../../lib/body.ts'
 import { sessionDurationMs, sessionTonnage, sessionWorkSets } from '../../lib/training.ts'
 import { fmt, fmtDuration, fmtKg, fmtSigned, fmtTonnage } from '../../lib/format.ts'
 import { debriefMissing } from '../../lib/agentNotes.ts'
@@ -117,9 +117,11 @@ export function TodayScreen() {
   const daySteps = steps.find((s) => s.date === date)
   const last7 = lastNDays(date, 7)
   const w = weighins.find((x) => x.date === date)
-  const wk = weekAverage(weighins, date)
-  const prevWk = weekAverage(weighins, addDays(date, -7))
-  const wkDots = weekDays(date).map((d) => ({ d, on: weighins.some((x) => x.date === d) }))
+  const goal = useStore((s) => s.profile.goal)
+  // Moyenne glissante 7 jours : elle ne repart pas à zéro le lundi, donc pas de fausse baisse en début de semaine.
+  const roll = rollingAverage(weighins, date)
+  const rollDelta = rollingDelta(weighins, date)
+  const wkDots = last7.map((d) => ({ d, on: weighins.some((x) => x.date === d) }))
   const daySessions = sessions.filter((s) => s.date === date)
   // Une séance déjà faite : les autres restent derrière « Autre séance ».
   const [moreSessions, setMoreSessions] = useState(false)
@@ -226,11 +228,11 @@ export function TodayScreen() {
               ))}
             </div>
             <div className="tiny" style={{ marginTop: 8 }}>
-              <span className="faint">Moy. semaine </span>
-              <b className="num">{wk.avg != null ? fmtKg(Math.round(wk.avg * 10) / 10) : '–'}</b>
-              {wk.avg != null && prevWk.avg != null && (
-                <span className="num" style={{ color: wk.avg - prevWk.avg <= 0 ? 'var(--ok)' : 'var(--warn)', marginLeft: 4 }}>
-                  {fmtSigned(wk.avg - prevWk.avg, 1)}
+              <span className="faint">Moy. 7 j </span>
+              <b className="num">{roll.avg != null ? fmtKg(Math.round(roll.avg * 10) / 10) : '–'}</b>
+              {rollDelta != null && (
+                <span className="num" style={{ color: TONE_COLOR[trendTone(rollDelta, goal)], marginLeft: 4 }}>
+                  {fmtSigned(rollDelta, 1)}
                 </span>
               )}
             </div>
