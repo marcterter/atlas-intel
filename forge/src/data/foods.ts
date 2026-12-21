@@ -277,6 +277,8 @@ const CATEGORIES: Record<string, Row[]> = {
     ['Tarte au chocolat', 430, 6, 35, 29.5, 2.5, [['1 part fine (1/10)', 65], ['1 part (1/8)', 80], ['1 grosse part (1/6)', 105]]],
     ['Tarte au citron meringuée', 330, 4, 47, 14, 1, [['1 part', 100]]],
     ['Fondant au chocolat', 440, 6, 40, 28.5, 2.5, [['1 part', 80]]],
+    // Gâteau au yaourt maison classique (1 pot de yaourt, 2 de sucre, 3 de farine, ½ d'huile, 3 œufs) : ≈ 700 g cuit.
+    ['Gâteau au yaourt', 326, 6.3, 51, 10.9, 1, [['1 petite part', 60], ['1 part', 80], ['1 grosse part', 100]]],
     // Recette maison (gâteau entier ≈ 2 370 kcal, 12 parts d'environ 92 g cuites) : 1 part = 200 kcal, P15 G25 L4.
     ['Cookie pie protéinée maison', 217, 16.3, 27.2, 4.3, 2.2, [['1 part (1/12)', 92]]],
     ['Éclair au chocolat', 265, 6, 31, 13, 1, [['1 éclair', 80]]],
@@ -491,6 +493,7 @@ const FOOD_ALIASES: Record<string, string[]> = {
   'Blanc de poulet cuit': ['filet de poulet', 'escalope de poulet', 'chicken'],
   'Bœuf rumsteck cru': ['steak', 'pavé de boeuf'],
   'Bœuf bavette crue': ['steak'],
+  'Gâteau au yaourt': ['gateau yaourt', 'gateau au yogourt', 'gateau maison', 'gateau grand-mere'],
   'Cookie pie protéinée maison': ['cookie pie', 'cookie proteine', 'gateau proteine', 'protein cookie'],
   'Filet de bœuf cuit': ['filet de boeuf', 'tournedos', 'chateaubriand', 'resto'],
   'Risotto (resto)': ['risotto', 'resto'],
