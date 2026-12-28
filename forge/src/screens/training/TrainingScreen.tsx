@@ -9,6 +9,8 @@ import { ui } from '../../store/ui.ts'
 import { setsByMuscle } from '../../lib/training.ts'
 import { relativeDay, todayISO } from '../../lib/date.ts'
 import { unlockAudio } from '../../lib/device.ts'
+import { packInstalled } from '../../lib/programPack.ts'
+import { ProgramPackSheet } from './ProgramPack.tsx'
 
 export function startRoutine(routineId: string | null) {
   const s = useStore.getState()
@@ -70,6 +72,19 @@ export function TrainingScreen() {
 
       <div className="stack">
         <ActiveSessionBanner />
+
+        {!packInstalled(routines) && (
+          <button className="card tight row" style={{ textAlign: 'left', gap: 12 }} onClick={() => ui.push(<ProgramPackSheet />)}>
+            <span className="icon-tile" style={{ width: 36, height: 36, borderRadius: 10 }}>
+              <Icon name="bolt" size={20} />
+            </span>
+            <div className="grow">
+              <div className="bold">Nouveau programme Upper / Lower</div>
+              <div className="faint small">8 séances : A, B et leurs versions « bis » (bras avant les jambes). Ton historique est gardé.</div>
+            </div>
+            <Icon name="chevron-right" size={18} style={{ color: 'var(--text-3)' }} />
+          </button>
+        )}
 
         <div className="section-label">Mes séances</div>
         {routines.length === 0 ? (

@@ -146,6 +146,8 @@ export interface Actions {
   deleteRoutine: (id: string) => void
   duplicateRoutine: (id: string) => void
   addTemplates: () => void
+  /** Ajoute des séances toutes prêtes (et leurs nouveaux exercices), en retirant celles qu'elles remplacent. */
+  installRoutines: (routines: Routine[], newExercises: Exercise[], removeIds: string[]) => void
   addCustomExercise: (ex: Omit<Exercise, 'id' | 'custom'>) => string
 
   startSession: (routineId: string | null, name?: string) => void
@@ -289,6 +291,12 @@ export const useStore = create<State>()((set, get) => ({
       return { routines: [...s.routines, copy] }
     }),
   addTemplates: () => set((s) => ({ routines: [...s.routines, ...templates()] })),
+  installRoutines: (routines, newExercises, removeIds) =>
+    set((s) => ({
+      // Les nouvelles en haut de la liste, dans l'ordre du cycle.
+      routines: [...routines, ...s.routines.filter((r) => !removeIds.includes(r.id))],
+      customExercises: [...s.customExercises, ...newExercises.filter((e) => !s.customExercises.some((x) => x.id === e.id))],
+    })),
   addCustomExercise: (ex) => {
     const id = uid('x')
     set((s) => ({ customExercises: [...s.customExercises, { ...ex, id, custom: true }] }))
